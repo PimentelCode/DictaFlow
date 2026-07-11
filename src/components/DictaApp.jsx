@@ -1,177 +1,101 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import logoTransparent from '../assets/logo_transparent.png';
+import useAudioRecorder from '../hooks/useAudioRecorder';
+import useSettings from '../hooks/useSettings';
+import useHistory from '../hooks/useHistory';
 
-const SYSTEM_PROMPTS = {
-  general: `Você é um assistente de ditado inteligente. Transcreva o áudio corrigindo gagueiras, repetições, erros de concordância e vícios de linguagem. Mantenha o texto limpo, fluido e pontuado de maneira natural. Retorne APENAS o texto corrigido final.`,
-  professional: `Você é um redator profissional. Transforme o áudio falado em um e-mail ou mensagem corporativa impecável. Ajuste o tom para formal, corrija pontuação, organize parágrafos e remova gagueiras/expressões informais. Retorne APENAS o texto formatado final.`,
-  casual: `Você é um assistente de conversação informal. Ajuste o áudio para uma mensagem amigável e natural do WhatsApp. Remova repetições desnecessárias e gagueiras, mas mantenha a simplicidade e a informalidade natural de uma conversa. Retorne APENAS o texto final.`,
-  programming: `Você é um analista de requisitos de software sênior. Transforme o áudio em uma especificação técnica estruturada em Markdown para um programador ou IA programadora.
-Formate a saída com as seguintes seções exatamente:
-# [Título Sucinto da Demanda]
-## Problema
-## Objetivo
-## Requisitos
-## Comportamento Atual vs Comportamento Esperado
-## Critérios de Aceite
-## Stack & Etapas Sugeridas
-Remova qualquer ambiguidade. Retorne APENAS a documentação técnica estruturada final.`,
-  prompt: `Você é um engenheiro de prompts especialista. Refine o áudio fornecido em um prompt de IA altamente eficaz, claro, com instruções precisas, contexto e variáveis se necessário. Retorne APENAS o prompt final pronto para ser colado em ferramentas como ChatGPT/Claude/Gemini.`
-};
+// ─── Constantes ──────────────────────────────────────────────
+const WINDOW_WIDTH = 380;
+const WINDOW_COLLAPSED_HEIGHT = 70;
+const WINDOW_EXPANDED_HEIGHT = 460;
+const SUCCESS_RESET_DELAY_MS = 2000;
+const ERROR_RESET_DELAY_MS = 4000;
+const TOAST_DURATION_MS = 2000;
 
 export default function DictaApp() {
-  // App States
+  // ─── Estados ─────────────────────────────────────────────
   const [status, setStatus] = useState('Idle'); // Idle, Recording, Processing, Success, Error
   const [statusText, setStatusText] = useState('Pronto');
-  const [mode, setMode] = useState('general');
-  const [isExpanded, setIsExpanded] = useState(false); // Capsule hover expansion
-  const [showDashboard, setShowDashboard] = useState(false); // Dashboard drawer visibility
-  const [activeTab, setActiveTab] = useState('settings'); // settings, history, styles
+  const [showDashboard, setShowDashboard] = useState(false);
+  const [activeTab, setActiveTab] = useState('settings');
 
-  // Settings state
-  const [provider, setProvider] = useState('gemini');
-  const [geminiKey, setGeminiKey] = useState('');
-  const [openaiKey, setOpenaiKey] = useState('');
-  const [groqKey, setGroqKey] = useState('');
-  const [theme, setTheme] = useState('neon-purple'); // neon-purple, cyber-green, ocean-blue, monochrome
-
-  // History state
-  const [historyItems, setHistoryItems] = useState([]);
+  // Toasts
   const [toastMessage, setToastMessage] = useState('');
   const [showToast, setShowToast] = useState(false);
+  const [toastExiting, setToastExiting] = useState(false);
 
-  const expandTimerRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
-  const collapseTimerRef = useRef(null);
+  // Confirmação inline para limpar histórico
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
 
-  // Refs for active listeners
+  // ─── Hooks customizados ──────────────────────────────────
+  const { isRecording, startRecording: startAudioRecording, stopRecording: stopAudioRecording } = useAudioRecorder();
+  const settings = useSettings();
+  const { historyItems, addToHistory, clearHistory: doClearHistory } = useHistory();
+
+  // ─── Refs ────────────────────────────────────────────────
   const statusRef = useRef(status);
-  const modeRef = useRef(mode);
+  const modeRef = useRef(settings.mode);
 
+  useEffect(() => { statusRef.current = status; }, [status]);
+  useEffect(() => { modeRef.current = settings.mode; }, [settings.mode]);
+
+  // Refs para evitar stale closure no processAudio
+  const providerRef = useRef(settings.provider);
+  const getActiveApiKeyRef = useRef(settings.getActiveApiKey);
+  useEffect(() => { providerRef.current = settings.provider; }, [settings.provider]);
+  useEffect(() => { getActiveApiKeyRef.current = settings.getActiveApiKey; }, [settings.getActiveApiKey]);
+
+  // ─── Atalho global do Electron ───────────────────────────
   useEffect(() => {
-    statusRef.current = status;
-  }, [status]);
-
-  useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
-
-  useEffect(() => {
-    // Load config from localStorage
-    const savedProvider = localStorage.getItem('dictaflow_provider') || 'gemini';
-    const savedGeminiKey = localStorage.getItem('dictaflow_gemini_key') || '';
-    const savedOpenaiKey = localStorage.getItem('dictaflow_openai_key') || '';
-    const savedGroqKey = localStorage.getItem('dictaflow_groq_key') || '';
-    const savedDefaultMode = localStorage.getItem('dictaflow_default_mode') || 'general';
-    const savedTheme = localStorage.getItem('dictaflow_theme') || 'neon-purple';
-
-    setProvider(savedProvider);
-    setGeminiKey(savedGeminiKey);
-    setOpenaiKey(savedOpenaiKey);
-    setGroqKey(savedGroqKey);
-    setMode(savedDefaultMode);
-    applyTheme(savedTheme);
-
-    loadHistory();
-
-    // Setup global shortcut listener once
     if (window.api && window.api.onToggleRecord) {
       const unsubscribe = window.api.onToggleRecord(() => {
         const curStatus = statusRef.current;
         if (curStatus === 'Recording') {
-          stopRecording();
+          handleStopRecording();
         } else if (curStatus === 'Idle' || curStatus === 'Error' || curStatus === 'Success') {
-          startRecording();
+          handleStartRecording();
         }
       });
       return unsubscribe;
     }
   }, []);
 
-  const loadHistory = () => {
-    try {
-      const savedHistory = localStorage.getItem('dictaflow_history') || '[]';
-      setHistoryItems(JSON.parse(savedHistory));
-    } catch (e) {
-      console.error(e);
+  // ─── Gravação ────────────────────────────────────────────
+  const handleStartRecording = useCallback(async () => {
+    const success = await startAudioRecording((audioBlob) => {
+      processAudio(audioBlob);
+    });
+    if (success) {
+      setStatus('Recording');
+      setStatusText('Gravando...');
+    } else {
+      setStatus('Error');
+      setStatusText('Erro Microfone');
+      triggerToast('Erro ao acessar o microfone', true);
+      setTimeout(() => {
+        setStatus('Idle');
+        setStatusText('Pronto');
+      }, ERROR_RESET_DELAY_MS);
     }
-  };
+  }, [startAudioRecording]);
 
-  const applyTheme = (themeName) => {
-    setTheme(themeName);
-    localStorage.setItem('dictaflow_theme', themeName);
-    
-    // Apply CSS variables dynamically to documentElement
-    const root = document.documentElement;
-    if (themeName === 'neon-purple') {
-      root.style.setProperty('--accent-color', '#8b5cf6');
-      root.style.setProperty('--accent-gradient', 'linear-gradient(135deg, #8b5cf6, #3b82f6)');
-    } else if (themeName === 'cyber-green') {
-      root.style.setProperty('--accent-color', '#10b981');
-      root.style.setProperty('--accent-gradient', 'linear-gradient(135deg, #10b981, #06b6d4)');
-    } else if (themeName === 'ocean-blue') {
-      root.style.setProperty('--accent-color', '#3b82f6');
-      root.style.setProperty('--accent-gradient', 'linear-gradient(135deg, #3b82f6, #06b6d4)');
-    } else if (themeName === 'monochrome') {
-      root.style.setProperty('--accent-color', '#e5e7eb');
-      root.style.setProperty('--accent-gradient', 'linear-gradient(135deg, #f3f4f6, #9ca3af)');
-    }
-  };
+  const handleStopRecording = useCallback(() => {
+    stopAudioRecording();
+  }, [stopAudioRecording]);
 
   const handleToggleRecord = () => {
     if (status === 'Recording') {
-      stopRecording();
+      handleStopRecording();
     } else {
-      startRecording();
+      handleStartRecording();
     }
   };
 
-  const startRecording = async () => {
-    try {
-      audioChunksRef.current = [];
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
-        stream.getTracks().forEach(track => track.stop());
-        processAudio(audioBlob);
-      };
-
-      mediaRecorder.start(250);
-      setStatus('Recording');
-      setStatusText('Gravando...');
-    } catch (err) {
-      console.error('Error starting recording:', err);
-      setStatus('Error');
-      setStatusText('Erro Microfone');
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-  };
-
+  // ─── Processamento de Áudio ──────────────────────────────
   const processAudio = async (audioBlob) => {
     setStatus('Processing');
     setStatusText('Processando IA...');
 
-    const savedProvider = localStorage.getItem('dictaflow_provider') || 'gemini';
-    const savedGeminiKey = localStorage.getItem('dictaflow_gemini_key') || '';
-    const savedOpenaiKey = localStorage.getItem('dictaflow_openai_key') || '';
-    const savedGroqKey = localStorage.getItem('dictaflow_groq_key') || '';
-
-    const apiKey = savedProvider === 'gemini' ? savedGeminiKey : (savedProvider === 'openai' ? savedOpenaiKey : savedGroqKey);
     const audioType = audioBlob.type || 'audio/webm';
 
     const reader = new FileReader();
@@ -179,13 +103,14 @@ export default function DictaApp() {
     reader.onloadend = async () => {
       try {
         const base64Audio = reader.result.split(',')[1];
-        
+
+        // Usa refs para pegar valores ATUAIS (evita stale closure)
         const response = await window.api.callAiApi({
-          provider: savedProvider,
-          apiKey,
+          provider: providerRef.current,
+          apiKey: getActiveApiKeyRef.current(),
           mode: modeRef.current,
           base64Audio,
-          audioType: audioType
+          audioType
         });
 
         if (response.success) {
@@ -199,6 +124,7 @@ export default function DictaApp() {
     };
   };
 
+  // ─── Entrega de resultado ────────────────────────────────
   const handleDelivery = (text) => {
     if (!text || !text.trim()) {
       handleError('Áudio sem texto.');
@@ -208,22 +134,7 @@ export default function DictaApp() {
     setStatus('Success');
     setStatusText('Copiado!');
 
-    // Save to history in localStorage
-    try {
-      const historyStr = localStorage.getItem('dictaflow_history') || '[]';
-      const history = JSON.parse(historyStr);
-      history.unshift({
-        id: Date.now(),
-        text: text,
-        mode: modeRef.current,
-        timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-      });
-      const updatedHistory = history.slice(0, 50);
-      localStorage.setItem('dictaflow_history', JSON.stringify(updatedHistory));
-      setHistoryItems(updatedHistory);
-    } catch (e) {
-      console.error('Failed to save history', e);
-    }
+    addToHistory(text, modeRef.current);
 
     if (window.api && window.api.pasteText) {
       window.api.pasteText(text);
@@ -232,88 +143,52 @@ export default function DictaApp() {
     setTimeout(() => {
       setStatus('Idle');
       setStatusText('Pronto');
-    }, 2000);
+    }, SUCCESS_RESET_DELAY_MS);
   };
 
+  // ─── Tratamento de erro (sem alert bloqueante) ───────────
   const handleError = (msg) => {
     console.error('API Error:', msg);
     setStatus('Error');
     setStatusText(msg.length > 18 ? msg.slice(0, 15) + '...' : msg);
-    alert(`Erro no Ditado:\n${msg}`);
+
+    // Toast não-bloqueante em vez de alert()
+    triggerToast(`Erro: ${msg}`, true);
+
     setTimeout(() => {
       setStatus('Idle');
       setStatusText('Pronto');
-    }, 4000);
+    }, ERROR_RESET_DELAY_MS);
   };
 
-  // Safe hover handlers with 1.5s delay before visual expansion
-  const handleMouseEnter = () => {
-    if (collapseTimerRef.current) {
-      clearTimeout(collapseTimerRef.current);
-      collapseTimerRef.current = null;
-    }
-    
-    // Enable mouse events/clicks instantly when mouse moves over the window
-    if (window.api && window.api.setIgnoreMouseEvents) {
-      window.api.setIgnoreMouseEvents(false);
-    }
 
-    // Set delay of 1.5 seconds (1500ms) before expanding the capsule visually
-    expandTimerRef.current = setTimeout(() => {
-      setIsExpanded(true);
-    }, 1500);
-  };
-
-  const handleMouseLeave = () => {
-    if (expandTimerRef.current) {
-      clearTimeout(expandTimerRef.current);
-      expandTimerRef.current = null;
-    }
-
-    // If recording, processing, or dashboard is open, do not collapse or ignore mouse events
-    if (status !== 'Idle' || showDashboard) return;
-
-    collapseTimerRef.current = setTimeout(() => {
-      setIsExpanded(false);
-      if (window.api && window.api.setIgnoreMouseEvents) {
-        window.api.setIgnoreMouseEvents(true, { forward: true });
-      }
-    }, 400);
-  };
-
-  // Toggle Dashboard drawer inside the single window
+  // ─── Dashboard ───────────────────────────────────────────
   const toggleDashboard = () => {
     const nextState = !showDashboard;
     setShowDashboard(nextState);
-    
-    // Toggle Window Size in Electron Main Process
+    setShowClearConfirm(false);
+
     if (window.api && window.api.resizeWindow) {
       if (nextState) {
-        // Expand height to 460px
-        window.api.resizeWindow(380, 460);
+        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_EXPANDED_HEIGHT);
       } else {
-        // Shrink height back to 70px
-        window.api.resizeWindow(380, 70);
+        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_COLLAPSED_HEIGHT);
       }
     }
   };
 
-  const triggerToast = (msg) => {
+  // ─── Toast com animação de saída ─────────────────────────
+  const triggerToast = (msg, isError = false) => {
     setToastMessage(msg);
+    setToastExiting(false);
     setShowToast(true);
-    setTimeout(() => setShowToast(false), 2000);
+    setTimeout(() => {
+      setToastExiting(true);
+      setTimeout(() => setShowToast(false), 300); // duração do fade-out
+    }, TOAST_DURATION_MS);
   };
 
-  const saveSettings = () => {
-    localStorage.setItem('dictaflow_provider', provider);
-    localStorage.setItem('dictaflow_gemini_key', geminiKey);
-    localStorage.setItem('dictaflow_openai_key', openaiKey);
-    localStorage.setItem('dictaflow_groq_key', groqKey);
-    localStorage.setItem('dictaflow_default_mode', mode);
-
-    triggerToast('Configurações salvas!');
-  };
-
+  // ─── Clipboard & Histórico ───────────────────────────────
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text);
     triggerToast('Copiado!');
@@ -326,28 +201,26 @@ export default function DictaApp() {
     }
   };
 
-  const clearHistory = () => {
-    if (window.confirm('Deseja limpar o histórico?')) {
-      localStorage.setItem('dictaflow_history', '[]');
-      setHistoryItems([]);
-      triggerToast('Histórico limpo!');
-    }
+  const handleClearHistory = () => {
+    doClearHistory();
+    setShowClearConfirm(false);
+    triggerToast('Histórico limpo!');
   };
 
-  const isBarExpanded = (isExpanded && status !== 'Recording') || 
-                        (status !== 'Idle' && status !== 'Recording') || 
-                        showDashboard;
+  const handleSaveSettings = () => {
+    settings.saveSettings();
+    triggerToast('Configurações salvas!');
+  };
 
+
+
+  // ─── Render ──────────────────────────────────────────────
   return (
-    <div 
-      className="main-layout"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-    >
-      {/* Floating Capsule Bar */}
-      <div className={`capsule-container ${isBarExpanded ? 'active-status' : ''}`}>
-        <button 
-          className={`record-btn interactive-element ${status === 'Recording' ? 'recording' : ''}`}
+    <div className="main-layout">
+      {/* Cápsula Flutuante — sempre expandida, clique para interagir */}
+      <div className="capsule-container expanded">
+        <button
+          className={`record-btn interactive-element ${status === 'Recording' ? 'recording' : ''} ${status === 'Processing' ? 'processing' : ''}`}
           onClick={handleToggleRecord}
           title="Gravar (Ctrl+Win+Espaço / Ctrl+Alt+D)"
         >
@@ -358,7 +231,11 @@ export default function DictaApp() {
               <span className="bar"></span>
               <span className="bar"></span>
               <span className="bar"></span>
+              <span className="bar"></span>
+              <span className="bar"></span>
             </div>
+          ) : status === 'Processing' ? (
+            <div className="spinner interactive-element"></div>
           ) : (
             <svg className="record-icon" viewBox="0 0 24 24">
               <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 14H5c0 3.41 2.72 6.23 6 6.72V24h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>
@@ -370,13 +247,10 @@ export default function DictaApp() {
           {statusText}
         </div>
 
-        <select 
+        <select
           className="mode-selector interactive-element"
-          value={mode}
-          onChange={(e) => {
-            setMode(e.target.value);
-            localStorage.setItem('dictaflow_default_mode', e.target.value);
-          }}
+          value={settings.mode}
+          onChange={(e) => settings.setMode(e.target.value)}
         >
           <option value="general">Geral</option>
           <option value="professional">E-mail</option>
@@ -385,8 +259,7 @@ export default function DictaApp() {
           <option value="prompt">Prompt IA</option>
         </select>
 
-        {/* Dash/Settings Icon (rotates when active) */}
-        <button 
+        <button
           className={`settings-btn interactive-element ${showDashboard ? 'active-dash' : ''}`}
           onClick={toggleDashboard}
           title="Ver Histórico / Configurações"
@@ -398,12 +271,11 @@ export default function DictaApp() {
         </button>
       </div>
 
-      {/* Expanded Dashboard Panel */}
+      {/* Painel Dashboard */}
       {showDashboard && (
         <div className="dashboard-panel interactive-element">
           <img src={logoTransparent} className="app-logo-header" alt="DictaFlow" />
-          
-          {/* Dashboard Header Tabs */}
+
           <div className="tab-navigation">
             <button className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => setActiveTab('settings')}>
               IA & Modo
@@ -416,47 +288,57 @@ export default function DictaApp() {
             </button>
           </div>
 
-          {/* Tab Content */}
           <div className="dashboard-content">
+            {/* Tab: Configurações */}
             {activeTab === 'settings' && (
               <div className="tab-panel">
                 <div className="form-group">
                   <label className="form-label">Provedor</label>
-                  <select className="form-select" value={provider} onChange={(e) => setProvider(e.target.value)}>
+                  <select className="form-select" value={settings.provider} onChange={(e) => settings.setProvider(e.target.value)}>
                     <option value="gemini">Google Gemini API (Direto)</option>
                     <option value="openai">OpenAI (Whisper + GPT)</option>
                     <option value="groq">Groq (Whisper + LLaMA)</option>
                   </select>
                 </div>
 
-                {provider === 'gemini' && (
+                {settings.provider === 'gemini' && (
                   <div className="form-group">
                     <label className="form-label">Gemini API Key</label>
-                    <input type="password" className="form-input" placeholder="AIzaSy..." value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} />
+                    <input type="password" className="form-input" placeholder="AIzaSy..." value={settings.geminiKey} onChange={(e) => settings.setGeminiKey(e.target.value)} />
                   </div>
                 )}
-                {provider === 'openai' && (
+                {settings.provider === 'openai' && (
                   <div className="form-group">
                     <label className="form-label">OpenAI API Key</label>
-                    <input type="password" className="form-input" placeholder="sk-proj-..." value={openaiKey} onChange={(e) => setOpenaiKey(e.target.value)} />
+                    <input type="password" className="form-input" placeholder="sk-proj-..." value={settings.openaiKey} onChange={(e) => settings.setOpenaiKey(e.target.value)} />
                   </div>
                 )}
-                {provider === 'groq' && (
+                {settings.provider === 'groq' && (
                   <div className="form-group">
                     <label className="form-label">Groq API Key</label>
-                    <input type="password" className="form-input" placeholder="gsk_..." value={groqKey} onChange={(e) => setGroqKey(e.target.value)} />
+                    <input type="password" className="form-input" placeholder="gsk_..." value={settings.groqKey} onChange={(e) => settings.setGroqKey(e.target.value)} />
                   </div>
                 )}
 
-                <button className="btn-save" onClick={saveSettings}>Salvar</button>
+                <button className="btn-save" onClick={handleSaveSettings}>Salvar</button>
               </div>
             )}
 
+            {/* Tab: Histórico */}
             {activeTab === 'history' && (
               <div className="tab-panel history-panel">
                 <div className="history-header">
                   <span>Ditados recentes</span>
-                  {historyItems.length > 0 && <button className="btn-clear-history" onClick={clearHistory}>Limpar</button>}
+                  {historyItems.length > 0 && !showClearConfirm && (
+                    <button className="btn-clear-history" onClick={() => setShowClearConfirm(true)}>Limpar</button>
+                  )}
+                  {showClearConfirm && (
+                    <div className="clear-confirm">
+                      <span>Tem certeza?</span>
+                      <button className="btn-confirm-yes" onClick={handleClearHistory}>Sim</button>
+                      <button className="btn-confirm-no" onClick={() => setShowClearConfirm(false)}>Não</button>
+                    </div>
+                  )}
                 </div>
                 <div className="history-list">
                   {historyItems.length === 0 ? (
@@ -466,7 +348,7 @@ export default function DictaApp() {
                       <div key={item.id} className="history-card">
                         <div className="history-card-header">
                           <span className="history-badge">{item.mode}</span>
-                          <span className="history-time">{item.timestamp}</span>
+                          <span className="history-time">{item.date ? `${item.date} · ` : ''}{item.timestamp}</span>
                         </div>
                         <div className="history-card-body">{item.text}</div>
                         <div className="history-card-footer">
@@ -480,23 +362,24 @@ export default function DictaApp() {
               </div>
             )}
 
+            {/* Tab: Temas */}
             {activeTab === 'styles' && (
               <div className="tab-panel styles-panel">
                 <label className="form-label">Escolha um Tema Visual</label>
                 <div className="theme-grid">
-                  <button className={`theme-card ${theme === 'neon-purple' ? 'selected' : ''}`} onClick={() => applyTheme('neon-purple')}>
+                  <button className={`theme-card ${settings.theme === 'neon-purple' ? 'selected' : ''}`} onClick={() => settings.applyTheme('neon-purple')}>
                     <div className="theme-preview purple-gradient"></div>
                     <span>Neon Violet</span>
                   </button>
-                  <button className={`theme-card ${theme === 'cyber-green' ? 'selected' : ''}`} onClick={() => applyTheme('cyber-green')}>
+                  <button className={`theme-card ${settings.theme === 'cyber-green' ? 'selected' : ''}`} onClick={() => settings.applyTheme('cyber-green')}>
                     <div className="theme-preview green-gradient"></div>
                     <span>Emerald Cyber</span>
                   </button>
-                  <button className={`theme-card ${theme === 'ocean-blue' ? 'selected' : ''}`} onClick={() => applyTheme('ocean-blue')}>
+                  <button className={`theme-card ${settings.theme === 'ocean-blue' ? 'selected' : ''}`} onClick={() => settings.applyTheme('ocean-blue')}>
                     <div className="theme-preview blue-gradient"></div>
                     <span>Ocean Blue</span>
                   </button>
-                  <button className={`theme-card ${theme === 'monochrome' ? 'selected' : ''}`} onClick={() => applyTheme('monochrome')}>
+                  <button className={`theme-card ${settings.theme === 'monochrome' ? 'selected' : ''}`} onClick={() => settings.applyTheme('monochrome')}>
                     <div className="theme-preview mono-gradient"></div>
                     <span>Monochrome</span>
                   </button>
@@ -507,7 +390,12 @@ export default function DictaApp() {
         </div>
       )}
 
-      {showToast && <div className="toast">{toastMessage}</div>}
+      {/* Toast com animação de entrada E saída */}
+      {showToast && (
+        <div className={`toast ${toastExiting ? 'toast-exit' : ''}`}>
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 }

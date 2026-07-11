@@ -3,14 +3,32 @@ const path = require('path');
 const { exec } = require('child_process');
 const fs = require('fs');
 
-// Force single instance lock
+// ─── Constantes ──────────────────────────────────────────────
+const WINDOW_WIDTH = 380;
+const WINDOW_COLLAPSED_HEIGHT = 70;
+const PASTE_HIDE_DELAY_MS = 100;
+const PASTE_SHOW_DELAY_MS = 80;
+
+// ─── System Prompts (fonte única de verdade) ─────────────────
+const SYSTEM_PROMPTS = {
+  general: `Transcreva o áudio corrigindo gagueiras, repetições e erros de concordância. Texto limpo, fluido e pontuado. Retorne APENAS o texto final.`,
+  professional: `Transforme o áudio em e-mail/mensagem corporativa. Tom formal, pontuação correta, parágrafos organizados, sem informalidades. Retorne APENAS o texto final.`,
+  casual: `Ajuste o áudio para mensagem amigável de WhatsApp. Remova repetições mas mantenha informalidade natural. Retorne APENAS o texto final.`,
+  programming: `Transforme o áudio em especificação técnica em Markdown com as seções: # Título, ## Problema, ## Objetivo, ## Requisitos, ## Comportamento Atual vs Esperado, ## Critérios de Aceite. Retorne APENAS a documentação final.`,
+  prompt: `Refine o áudio em um prompt de IA eficaz, claro e bem estruturado para ferramentas como ChatGPT/Claude/Gemini. Retorne APENAS o prompt final.`
+};
+
+// ─── Single Instance Lock ────────────────────────────────────
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
-  process.exit(0); // Exit process immediately to prevent duplicate window spawns
+  process.exit(0);
 }
 
-app.on('second-instance', (event, commandLine, workingDirectory) => {
+let mainWindow = null;
+let tempVbsPath = '';
+
+app.on('second-instance', () => {
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
@@ -18,21 +36,11 @@ app.on('second-instance', (event, commandLine, workingDirectory) => {
   }
 });
 
-let mainWindow = null;
-let tempVbsPath = '';
-
-const SYSTEM_PROMPTS = {
-  general: `Você é um assistente de ditado inteligente. Transcreva o áudio corrigindo gagueiras, repetições, erros de concordância e vícios de linguagem. Mantenha o texto limpo, fluido e pontuado de maneira natural. Retorne APENAS o texto corrigido final.`,
-  professional: `Você é um redator profissional. Transforme o áudio falado em um e-mail ou mensagem corporativa impecável. Ajuste o tom para formal, corrija pontuação, organize parágrafos e remova gagueiras/expressões informais. Retorne APENAS o texto formatado final.`,
-  casual: `Você é um assistente de conversação informal. Ajuste o áudio para uma mensagem amigável e natural do WhatsApp. Remova repetições desnecessárias e gagueiras, mas mantenha a simplicidade e a informalidade natural de uma conversa. Retorne APENAS o texto final.`,
-  programming: `Você é um especialista em comunicação técnica para engenharia de software. Reescreva o texto original ditado para torná-lo uma instrução técnica clara, livre de ambiguidades, bem pontuada e profissional, adequada para um programador ou ferramenta de IA (como Github Copilot/Cursor). Substitua termos informais por jargões técnicos adequados (ex: "muda o visual" por "atualizar a folha de estilo CSS"). Remova gagueiras e hesitações. Retorne APENAS o texto técnico refinado final.`,
-  prompt: `Você é um engenheiro de prompts especialista. Reescreva o texto ditado para transformá-lo em uma instrução (prompt) clara, direta, bem estruturada e altamente eficaz para ser usada em ferramentas de IA (como ChatGPT, Claude, Gemini). Melhore a clareza da instrução, adicione contexto implícito relevante se necessário e mantenha o comando acionável. Retorne APENAS o prompt otimizado final.`
-};
-
+// ─── Criação da Janela Principal ─────────────────────────────
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    width: 380,
-    height: 70, // Start height (capsule only)
+    width: WINDOW_WIDTH,
+    height: WINDOW_COLLAPSED_HEIGHT,
     type: 'toolbar',
     frame: false,
     transparent: true,
@@ -55,44 +63,40 @@ function createMainWindow() {
   const { screen } = require('electron');
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width, height } = primaryDisplay.workAreaSize;
-  
-  // Position centered at bottom of screen
+
+  // Posiciona centralizado na parte inferior da tela
   mainWindow.setPosition(
-    Math.round((width - 380) / 2),
+    Math.round((width - WINDOW_WIDTH) / 2),
     Math.round(height - 120)
   );
 
-  mainWindow.setIgnoreMouseEvents(true, { forward: true });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 }
 
+// ─── App Ready ───────────────────────────────────────────────
 app.whenReady().then(() => {
-  tempVbsPath = path.join(app.getPath('temp'), 'dictaflow_paste.vbs');
-  fs.writeFileSync(tempVbsPath, 'Set WshShell = WScript.CreateObject("WScript.Shell")\nWshShell.SendKeys "^v"');
+  // Cria VBScript para injeção de texto (apenas Windows)
+  if (process.platform === 'win32') {
+    tempVbsPath = path.join(app.getPath('temp'), 'dictaflow_paste.vbs');
+    fs.writeFileSync(tempVbsPath, 'Set WshShell = WScript.CreateObject("WScript.Shell")\nWshShell.SendKeys "^v"');
+  }
 
+  // Permissão de microfone
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    if (permission === 'media') {
-      callback(true);
-    } else {
-      callback(false);
-    }
+    callback(permission === 'media');
   });
 
-  session.defaultSession.setPermissionCheckHandler((webContents, permission, origin) => {
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
     return permission === 'media';
   });
 
   createMainWindow();
 
-  // Register global shortcuts
+  // Atalhos globais (sem duplicata)
   globalShortcut.register('Super+Control+Space', () => {
-    if (mainWindow) mainWindow.webContents.send('toggle-record');
-  });
-
-  globalShortcut.register('Control+Super+Space', () => {
     if (mainWindow) mainWindow.webContents.send('toggle-record');
   });
 
@@ -110,7 +114,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   try {
-    if (fs.existsSync(tempVbsPath)) {
+    if (tempVbsPath && fs.existsSync(tempVbsPath)) {
       fs.unlinkSync(tempVbsPath);
     }
   } catch (e) {
@@ -124,7 +128,7 @@ app.on('window-all-closed', () => {
   }
 });
 
-// IPC handlers
+// ─── IPC Handlers ────────────────────────────────────────────
 ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) {
@@ -135,10 +139,8 @@ ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
 ipcMain.on('resize-window', (event, targetWidth, targetHeight) => {
   if (mainWindow) {
     const bounds = mainWindow.getBounds();
-    
-    // Shift Y upwards as height increases to keep the bottom aligned floating above taskbar
+    // Desloca Y para cima conforme a altura aumenta (mantém alinhado embaixo)
     const newY = bounds.y + bounds.height - targetHeight;
-    
     mainWindow.setBounds({
       x: bounds.x,
       y: newY,
@@ -155,47 +157,48 @@ ipcMain.on('paste-text', (event, text) => {
     mainWindow.hide();
   }
 
-  setTimeout(() => {
-    exec(`wscript.exe "${tempVbsPath}"`, (err) => {
-      if (err) {
-        console.error('Failed to inject paste shortcut via VBScript:', err);
-      }
-      
-      setTimeout(() => {
-        if (mainWindow) {
-          mainWindow.show();
+  // Injeção de texto via simulação de Ctrl+V
+  if (process.platform === 'win32' && tempVbsPath) {
+    setTimeout(() => {
+      exec(`wscript.exe "${tempVbsPath}"`, (err) => {
+        if (err) {
+          console.error('Falha ao injetar texto via VBScript:', err);
         }
-      }, 80);
-    });
-  }, 100);
+        setTimeout(() => {
+          if (mainWindow) mainWindow.show();
+        }, PASTE_SHOW_DELAY_MS);
+      });
+    }, PASTE_HIDE_DELAY_MS);
+  } else {
+    // Fallback cross-platform: apenas copia para clipboard, sem injeção
+    console.log('Plataforma não-Windows: texto copiado para clipboard (sem injeção automática).');
+    setTimeout(() => {
+      if (mainWindow) mainWindow.show();
+    }, PASTE_SHOW_DELAY_MS);
+  }
 });
 
-// AI API Call Handler in Main Process
+// ─── Chamada de API de IA (Main Process) ─────────────────────
 ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audio, audioType }) => {
   try {
     const promptText = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.general;
     const buffer = Buffer.from(base64Audio, 'base64');
-    
-    const tempAudioPath = path.join(app.getPath('temp'), `dictaflow_input_${Date.now()}.webm`);
-    fs.writeFileSync(tempAudioPath, buffer);
 
     if (provider === 'gemini') {
       if (!apiKey) throw new Error('Chave API do Gemini não informada.');
 
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{
             parts: [
               { inlineData: { mimeType: audioType || 'audio/webm', data: base64Audio } },
-              { text: `${promptText}\n\nInstrução adicional: Ouça o áudio fornecido e aplique a formatação pedida.` }
+              { text: promptText }
             ]
           }]
         })
       });
-
-      try { fs.unlinkSync(tempAudioPath); } catch(e) {}
 
       if (!response.ok) {
         const errJson = await response.json().catch(() => ({}));
@@ -207,8 +210,8 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
       const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) throw new Error('Nenhuma resposta retornada do Gemini.');
       return { success: true, text };
-    } 
-    
+    }
+
     else if (provider === 'openai') {
       if (!apiKey) throw new Error('Chave API da OpenAI não informada.');
 
@@ -227,7 +230,6 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
       if (!whisperRes.ok) {
         const errJson = await whisperRes.json().catch(() => ({}));
         const errMsg = errJson.error?.message || `HTTP ${whisperRes.status}`;
-        try { fs.unlinkSync(tempAudioPath); } catch(e) {}
         throw new Error(`OpenAI Whisper: ${errMsg}`);
       }
 
@@ -250,8 +252,6 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
         })
       });
 
-      try { fs.unlinkSync(tempAudioPath); } catch(e) {}
-
       if (!chatRes.ok) {
         const errJson = await chatRes.json().catch(() => ({}));
         const errMsg = errJson.error?.message || `HTTP ${chatRes.status}`;
@@ -260,12 +260,12 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
 
       const chatData = await chatRes.json();
       return { success: true, text: chatData.choices?.[0]?.message?.content || '' };
-    } 
-    
+    }
+
     else if (provider === 'groq') {
       if (!apiKey) throw new Error('Chave API da Groq não informada.');
 
-      const fileBlob = new Blob([fs.readFileSync(tempAudioPath)], { type: audioType || 'audio/webm' });
+      const fileBlob = new Blob([buffer], { type: audioType || 'audio/webm' });
       const formData = new FormData();
       formData.append('file', fileBlob, 'audio.webm');
       formData.append('model', 'whisper-large-v3');
@@ -280,7 +280,6 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
       if (!whisperRes.ok) {
         const errJson = await whisperRes.json().catch(() => ({}));
         const errMsg = errJson.error?.message || `HTTP ${whisperRes.status}`;
-        try { fs.unlinkSync(tempAudioPath); } catch(e) {}
         throw new Error(`Groq Whisper: ${errMsg}`);
       }
 
@@ -303,8 +302,6 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
         })
       });
 
-      try { fs.unlinkSync(tempAudioPath); } catch(e) {}
-
       if (!chatRes.ok) {
         const errJson = await chatRes.json().catch(() => ({}));
         const errMsg = errJson.error?.message || `HTTP ${chatRes.status}`;
@@ -315,7 +312,6 @@ ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audi
       return { success: true, text: chatData.choices?.[0]?.message?.content || '' };
     }
 
-    try { fs.unlinkSync(tempAudioPath); } catch(e) {}
     throw new Error('Provedor desconhecido.');
   } catch (error) {
     console.error('AI API Execution Error:', error);

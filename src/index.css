@@ -35,12 +35,12 @@ body {
   padding: 5px;
 }
 
-/* Glassmorphic Capsule Layout */
+/* ─── Glassmorphic Capsule ──────────────────────────────── */
 .capsule-container {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 60px; /* Collapsed state */
+  width: 60px; /* Estado colapsado */
   height: 60px;
   background: var(--bg-glass);
   backdrop-filter: blur(16px);
@@ -52,12 +52,15 @@ body {
   transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1), padding 0.35s ease, background-color 0.3s ease;
   user-select: none;
   overflow: hidden;
-  -webkit-app-region: drag; /* Drag handle */
+  -webkit-app-region: drag;
   flex-shrink: 0;
 }
 
-.capsule-container:hover,
-.capsule-container.active-status {
+/* 
+ * FIX: Expansão controlada APENAS por JS (classe .expanded).
+ * Removido .capsule-container:hover para evitar conflito CSS/JS.
+ */
+.capsule-container.expanded {
   width: 360px;
   padding: 0 16px;
   background: var(--bg-glass-hover);
@@ -65,12 +68,12 @@ body {
   box-shadow: 0 10px 40px 0 rgba(139, 92, 246, 0.15);
 }
 
-/* Override drag for internal elements to make them clickable */
+/* Override drag para elementos interativos */
 .interactive-element {
   -webkit-app-region: no-drag;
 }
 
-/* Record Button */
+/* ─── Record Button ─────────────────────────────────────── */
 .record-btn {
   width: 40px;
   height: 40px;
@@ -103,6 +106,12 @@ body {
   animation: pulse-recording 1.5s infinite;
 }
 
+/* Spinner de processamento no botão */
+.record-btn.processing {
+  background: linear-gradient(135deg, #60a5fa, #3b82f6);
+  box-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
+}
+
 .record-icon {
   width: 18px;
   height: 18px;
@@ -110,7 +119,21 @@ body {
   transition: all 0.3s ease;
 }
 
-/* Status Text */
+/* ─── Spinner de Loading ────────────────────────────────── */
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ─── Status Text ───────────────────────────────────────── */
 .status-text {
   font-size: 0.85rem;
   font-weight: 500;
@@ -131,7 +154,7 @@ body {
   color: #60a5fa;
 }
 
-/* Mode Selector Dropdown */
+/* ─── Mode Selector ─────────────────────────────────────── */
 .mode-selector {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -157,7 +180,7 @@ body {
   color: var(--text-primary);
 }
 
-/* Settings Icon */
+/* ─── Settings Button ───────────────────────────────────── */
 .settings-btn {
   background: transparent;
   border: none;
@@ -190,10 +213,10 @@ body {
   transform: rotate(45deg);
 }
 
-/* Collapse elements when capsule is small */
-.capsule-container:not(:hover):not(.active-status) .status-text,
-.capsule-container:not(:hover):not(.active-status) .mode-selector,
-.capsule-container:not(:hover):not(.active-status) .settings-btn {
+/* Colapsa elementos quando cápsula não está expandida (JS-only) */
+.capsule-container:not(.expanded) .status-text,
+.capsule-container:not(.expanded) .mode-selector,
+.capsule-container:not(.expanded) .settings-btn {
   opacity: 0;
   pointer-events: none;
   width: 0;
@@ -202,7 +225,7 @@ body {
   border: none;
 }
 
-/* Dashboard Panel (Drawer) */
+/* ─── Dashboard Panel ───────────────────────────────────── */
 .dashboard-panel {
   display: flex;
   flex-direction: column;
@@ -226,7 +249,7 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Tab Navigation */
+/* ─── Tab Navigation ────────────────────────────────────── */
 .tab-navigation {
   display: flex;
   margin-bottom: 14px;
@@ -256,12 +279,24 @@ body {
   border-bottom-color: var(--accent-color);
 }
 
-/* Dashboard Content Areas */
+/* ─── Dashboard Content ─────────────────────────────────── */
 .dashboard-content {
   flex-grow: 1;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+}
+
+/* Scrollbar customizada (dashboard-content + history-list) */
+.dashboard-content::-webkit-scrollbar,
+.history-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.dashboard-content::-webkit-scrollbar-thumb,
+.history-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
 }
 
 .tab-panel {
@@ -318,7 +353,7 @@ body {
   box-shadow: 0 4px 12px rgba(139, 92, 246, 0.2);
 }
 
-/* History Styles inside Dashboard */
+/* ─── History ───────────────────────────────────────────── */
 .history-panel {
   height: 100%;
   display: flex;
@@ -349,19 +384,54 @@ body {
   text-decoration: underline;
 }
 
+/* Confirmação inline (substitui window.confirm) */
+.clear-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+}
+
+.clear-confirm span {
+  color: var(--text-secondary);
+}
+
+.btn-confirm-yes {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: var(--error-color);
+  font-family: inherit;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-confirm-yes:hover {
+  background: rgba(239, 68, 68, 0.25);
+}
+
+.btn-confirm-no {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-confirm-no:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .history-list {
   flex-grow: 1;
   overflow-y: auto;
   padding-right: 2px;
-}
-
-.history-list::-webkit-scrollbar {
-  width: 4px;
-}
-
-.history-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 2px;
 }
 
 .history-empty {
@@ -393,6 +463,7 @@ body {
   color: #c084fc;
   padding: 1px 5px;
   border-radius: 4px;
+  text-transform: uppercase;
 }
 
 .history-time {
@@ -440,7 +511,7 @@ body {
   background: rgba(139, 92, 246, 0.25);
 }
 
-/* Theme selector tab styling */
+/* ─── Themes ────────────────────────────────────────────── */
 .styles-panel {
   display: flex;
   flex-direction: column;
@@ -490,13 +561,12 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
 
-/* Theme gradients */
 .purple-gradient { background: linear-gradient(135deg, #8b5cf6, #3b82f6); }
 .green-gradient { background: linear-gradient(135deg, #10b981, #06b6d4); }
 .blue-gradient { background: linear-gradient(135deg, #3b82f6, #06b6d4); }
 .mono-gradient { background: linear-gradient(135deg, #f3f4f6, #6b7280); }
 
-/* Global Toast Alert */
+/* ─── Toast (entrada + saída) ───────────────────────────── */
 .toast {
   position: fixed;
   bottom: 20px;
@@ -510,22 +580,32 @@ body {
   font-size: 0.8rem;
   font-weight: 600;
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
-  animation: fade-in 0.25s ease;
+  animation: toast-in 0.25s ease forwards;
   z-index: 1000;
 }
 
+.toast.toast-exit {
+  animation: toast-out 0.3s ease forwards;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes toast-out {
+  from { opacity: 1; transform: translate(-50%, 0); }
+  to { opacity: 0; transform: translate(-50%, 8px); }
+}
+
+/* ─── Animations ────────────────────────────────────────── */
 @keyframes pulse-recording {
   0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.4); }
   70% { box-shadow: 0 0 0 8px rgba(244, 63, 94, 0); }
   100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
 }
 
-@keyframes fade-in {
-  from { opacity: 0; transform: translate(-50%, 8px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
-}
-
-/* Animated Sound Wave Inside Button */
+/* ─── Sound Wave ────────────────────────────────────────── */
 .sound-wave {
   display: flex;
   align-items: center;
@@ -554,11 +634,10 @@ body {
   100% { transform: scaleY(1.15); }
 }
 
-/* Logo Header */
+/* ─── Logo ──────────────────────────────────────────────── */
 .app-logo-header {
   height: 32px;
   object-fit: contain;
   margin-bottom: 16px;
   align-self: flex-start;
 }
-

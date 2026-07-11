@@ -9,7 +9,8 @@
     "build": "vite build",
     "electron:dev": "electron .",
     "start": "npm run build && electron .",
-    "package": "npm run build && electron-builder build --win"
+    "package": "npm run build && electron-builder build --win",
+    "test:e2e": "node tests/runner.js"
   },
   "dependencies": {
     "react": "^18.3.1",
