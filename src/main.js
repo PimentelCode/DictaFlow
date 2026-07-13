@@ -4,8 +4,8 @@ const { exec } = require('child_process');
 const fs = require('fs');
 
 // ─── Constantes ──────────────────────────────────────────────
-const WINDOW_WIDTH = 380;
-const WINDOW_COLLAPSED_HEIGHT = 70;
+const WINDOW_WIDTH = 90;
+const WINDOW_COLLAPSED_HEIGHT = 46;
 const PASTE_HIDE_DELAY_MS = 100;
 const PASTE_SHOW_DELAY_MS = 80;
 

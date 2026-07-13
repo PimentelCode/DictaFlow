@@ -1,21 +1,26 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import logoTransparent from '../assets/logo_transparent.png';
+import logoTransparent from '../assets/logo_transparent.svg';
 import useAudioRecorder from '../hooks/useAudioRecorder';
 import useSettings from '../hooks/useSettings';
 import useHistory from '../hooks/useHistory';
 
 // ─── Constantes ──────────────────────────────────────────────
 const WINDOW_WIDTH = 380;
-const WINDOW_COLLAPSED_HEIGHT = 70;
 const WINDOW_EXPANDED_HEIGHT = 460;
+const CAPSULE_ONLY_WIDTH = 90;
+const CAPSULE_ONLY_HEIGHT = 46;
+const CAPSULE_EXPANDED_WIDTH = 360;
+const CAPSULE_EXPANDED_HEIGHT = 60;
 const SUCCESS_RESET_DELAY_MS = 2000;
 const ERROR_RESET_DELAY_MS = 4000;
 const TOAST_DURATION_MS = 2000;
+const LONG_PRESS_MS = 1000;
 
 export default function DictaApp() {
   // ─── Estados ─────────────────────────────────────────────
-  const [status, setStatus] = useState('Idle'); // Idle, Recording, Processing, Success, Error
+  const [status, setStatus] = useState('Idle');
   const [statusText, setStatusText] = useState('Pronto');
+  const [isExpanded, setIsExpanded] = useState(false);
   const [showDashboard, setShowDashboard] = useState(false);
   const [activeTab, setActiveTab] = useState('settings');
 
@@ -26,6 +31,10 @@ export default function DictaApp() {
 
   // Confirmação inline para limpar histórico
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  // Long-press
+  const longPressTimerRef = useRef(null);
+  const isLongPressRef = useRef(false);
 
   // ─── Hooks customizados ──────────────────────────────────
   const { isRecording, startRecording: startAudioRecording, stopRecording: stopAudioRecording } = useAudioRecorder();
@@ -39,11 +48,23 @@ export default function DictaApp() {
   useEffect(() => { statusRef.current = status; }, [status]);
   useEffect(() => { modeRef.current = settings.mode; }, [settings.mode]);
 
-  // Refs para evitar stale closure no processAudio
   const providerRef = useRef(settings.provider);
   const getActiveApiKeyRef = useRef(settings.getActiveApiKey);
   useEffect(() => { providerRef.current = settings.provider; }, [settings.provider]);
   useEffect(() => { getActiveApiKeyRef.current = settings.getActiveApiKey; }, [settings.getActiveApiKey]);
+
+  // ─── Redimensionar janela ────────────────────────────────
+  useEffect(() => {
+    if (window.api && window.api.resizeWindow) {
+      if (showDashboard) {
+        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_EXPANDED_HEIGHT);
+      } else if (isExpanded) {
+        window.api.resizeWindow(CAPSULE_EXPANDED_WIDTH, CAPSULE_EXPANDED_HEIGHT);
+      } else {
+        window.api.resizeWindow(CAPSULE_ONLY_WIDTH, CAPSULE_ONLY_HEIGHT);
+      }
+    }
+  }, [isExpanded, showDashboard]);
 
   // ─── Atalho global do Electron ───────────────────────────
   useEffect(() => {
@@ -57,6 +78,45 @@ export default function DictaApp() {
         }
       });
       return unsubscribe;
+    }
+  }, []);
+
+  // ─── Long Press Detection ────────────────────────────────
+  const handlePointerDown = useCallback(() => {
+    isLongPressRef.current = false;
+    longPressTimerRef.current = setTimeout(() => {
+      isLongPressRef.current = true;
+      setIsExpanded(prev => {
+        const next = !prev;
+        if (!next) {
+          setShowDashboard(false);
+          setShowClearConfirm(false);
+        }
+        return next;
+      });
+    }, LONG_PRESS_MS);
+  }, []);
+
+  const handlePointerUp = useCallback(() => {
+    clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+  }, []);
+
+  const handlePointerLeave = useCallback(() => {
+    clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+  }, []);
+
+  const handleCapsuleClick = useCallback(() => {
+    if (isLongPressRef.current) {
+      isLongPressRef.current = false;
+      return;
+    }
+    const curStatus = statusRef.current;
+    if (curStatus === 'Recording') {
+      handleStopRecording();
+    } else if (curStatus === 'Idle' || curStatus === 'Error' || curStatus === 'Success') {
+      handleStartRecording();
     }
   }, []);
 
@@ -83,28 +143,16 @@ export default function DictaApp() {
     stopAudioRecording();
   }, [stopAudioRecording]);
 
-  const handleToggleRecord = () => {
-    if (status === 'Recording') {
-      handleStopRecording();
-    } else {
-      handleStartRecording();
-    }
-  };
-
   // ─── Processamento de Áudio ──────────────────────────────
   const processAudio = async (audioBlob) => {
     setStatus('Processing');
     setStatusText('Processando IA...');
-
     const audioType = audioBlob.type || 'audio/webm';
-
     const reader = new FileReader();
     reader.readAsDataURL(audioBlob);
     reader.onloadend = async () => {
       try {
         const base64Audio = reader.result.split(',')[1];
-
-        // Usa refs para pegar valores ATUAIS (evita stale closure)
         const response = await window.api.callAiApi({
           provider: providerRef.current,
           apiKey: getActiveApiKeyRef.current(),
@@ -112,7 +160,6 @@ export default function DictaApp() {
           base64Audio,
           audioType
         });
-
         if (response.success) {
           handleDelivery(response.text);
         } else {
@@ -130,61 +177,45 @@ export default function DictaApp() {
       handleError('Áudio sem texto.');
       return;
     }
-
     setStatus('Success');
     setStatusText('Copiado!');
-
     addToHistory(text, modeRef.current);
-
     if (window.api && window.api.pasteText) {
       window.api.pasteText(text);
     }
-
     setTimeout(() => {
       setStatus('Idle');
       setStatusText('Pronto');
     }, SUCCESS_RESET_DELAY_MS);
   };
 
-  // ─── Tratamento de erro (sem alert bloqueante) ───────────
+  // ─── Tratamento de erro ──────────────────────────────────
   const handleError = (msg) => {
     console.error('API Error:', msg);
     setStatus('Error');
     setStatusText(msg.length > 18 ? msg.slice(0, 15) + '...' : msg);
-
-    // Toast não-bloqueante em vez de alert()
     triggerToast(`Erro: ${msg}`, true);
-
     setTimeout(() => {
       setStatus('Idle');
       setStatusText('Pronto');
     }, ERROR_RESET_DELAY_MS);
   };
 
-
   // ─── Dashboard ───────────────────────────────────────────
   const toggleDashboard = () => {
     const nextState = !showDashboard;
     setShowDashboard(nextState);
     setShowClearConfirm(false);
-
-    if (window.api && window.api.resizeWindow) {
-      if (nextState) {
-        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_EXPANDED_HEIGHT);
-      } else {
-        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_COLLAPSED_HEIGHT);
-      }
-    }
   };
 
-  // ─── Toast com animação de saída ─────────────────────────
-  const triggerToast = (msg, isError = false) => {
+  // ─── Toast ───────────────────────────────────────────────
+  const triggerToast = (msg) => {
     setToastMessage(msg);
     setToastExiting(false);
     setShowToast(true);
     setTimeout(() => {
       setToastExiting(true);
-      setTimeout(() => setShowToast(false), 300); // duração do fade-out
+      setTimeout(() => setShowToast(false), 300);
     }, TOAST_DURATION_MS);
   };
 
@@ -212,63 +243,88 @@ export default function DictaApp() {
     triggerToast('Configurações salvas!');
   };
 
-
+  // ─── Estado visual ──────────────────────────────────────
+  const capsuleStateClass =
+    status === 'Recording' ? 'capsule-recording' :
+    status === 'Processing' ? 'capsule-processing' :
+    status === 'Success' ? 'capsule-success' :
+    status === 'Error' ? 'capsule-error' : '';
 
   // ─── Render ──────────────────────────────────────────────
   return (
     <div className="main-layout">
-      {/* Cápsula Flutuante — sempre expandida, clique para interagir */}
-      <div className="capsule-container expanded">
-        <button
-          className={`record-btn interactive-element ${status === 'Recording' ? 'recording' : ''} ${status === 'Processing' ? 'processing' : ''}`}
-          onClick={handleToggleRecord}
-          title="Gravar (Ctrl+Win+Espaço / Ctrl+Alt+D)"
+      {/* Cápsula — o contorno é arrastável, o centro é clicável */}
+      <div className={`capsule-container ${isExpanded ? 'expanded' : ''} ${capsuleStateClass}`}>
+        {/* Zona clicável (no-drag) — gravar / long-press expandir */}
+        <div
+          className={`capsule-icon-wrapper interactive-element ${status === 'Recording' ? 'recording' : ''}`}
+          onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={handlePointerLeave}
+          onClick={handleCapsuleClick}
+          title="Clique: Gravar · Segure 1s: Abrir"
         >
           {status === 'Recording' ? (
-            <div className="sound-wave interactive-element">
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
+            <div className="capsule-wave">
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
+              <span className="wave-bar"></span>
             </div>
           ) : status === 'Processing' ? (
-            <div className="spinner interactive-element"></div>
+            <div className="capsule-spinner"></div>
           ) : (
-            <svg className="record-icon" viewBox="0 0 24 24">
-              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 14H5c0 3.41 2.72 6.23 6 6.72V24h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>
+            <svg className="capsule-waveform-icon" viewBox="0 0 160 64">
+              <rect x="44"  y="24" width="3.5" height="16" rx="1.75" fill="currentColor" />
+              <rect x="52"  y="20" width="3.5" height="24" rx="1.75" fill="currentColor" />
+              <rect x="60"  y="16" width="3.5" height="32" rx="1.75" fill="currentColor" />
+              <rect x="68"  y="12" width="3.5" height="40" rx="1.75" fill="currentColor" />
+              <rect x="78"  y="9"  width="4"   height="46" rx="2"    fill="currentColor" />
+              <rect x="88"  y="12" width="3.5" height="40" rx="1.75" fill="currentColor" />
+              <rect x="96"  y="16" width="3.5" height="32" rx="1.75" fill="currentColor" />
+              <rect x="104" y="20" width="3.5" height="24" rx="1.75" fill="currentColor" />
+              <rect x="112" y="24" width="3.5" height="16" rx="1.75" fill="currentColor" />
             </svg>
           )}
-        </button>
-
-        <div className={`status-text ${status === 'Recording' ? 'recording' : ''} ${status === 'Processing' ? 'processing' : ''}`}>
-          {statusText}
         </div>
 
-        <select
-          className="mode-selector interactive-element"
-          value={settings.mode}
-          onChange={(e) => settings.setMode(e.target.value)}
-        >
-          <option value="general">Geral</option>
-          <option value="professional">E-mail</option>
-          <option value="casual">WhatsApp</option>
-          <option value="programming">Programação</option>
-          <option value="prompt">Prompt IA</option>
-        </select>
+        {/* Controles — só visíveis após long press */}
+        {isExpanded && (
+          <>
+            <div className={`status-text ${status === 'Recording' ? 'recording' : ''} ${status === 'Processing' ? 'processing' : ''}`}>
+              {statusText}
+            </div>
 
-        <button
-          className={`settings-btn interactive-element ${showDashboard ? 'active-dash' : ''}`}
-          onClick={toggleDashboard}
-          title="Ver Histórico / Configurações"
-        >
-          <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-        </button>
+            <select
+              className="mode-selector interactive-element"
+              value={settings.mode}
+              onChange={(e) => settings.setMode(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <option value="general">Geral</option>
+              <option value="professional">E-mail</option>
+              <option value="casual">WhatsApp</option>
+              <option value="programming">Programação</option>
+              <option value="prompt">Prompt IA</option>
+            </select>
+
+            <button
+              className={`settings-btn interactive-element ${showDashboard ? 'active-dash' : ''}`}
+              onClick={(e) => { e.stopPropagation(); toggleDashboard(); }}
+              title="Ver Histórico / Configurações"
+            >
+              <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+          </>
+        )}
       </div>
 
       {/* Painel Dashboard */}
@@ -289,7 +345,6 @@ export default function DictaApp() {
           </div>
 
           <div className="dashboard-content">
-            {/* Tab: Configurações */}
             {activeTab === 'settings' && (
               <div className="tab-panel">
                 <div className="form-group">
@@ -300,7 +355,6 @@ export default function DictaApp() {
                     <option value="groq">Groq (Whisper + LLaMA)</option>
                   </select>
                 </div>
-
                 {settings.provider === 'gemini' && (
                   <div className="form-group">
                     <label className="form-label">Gemini API Key</label>
@@ -319,12 +373,10 @@ export default function DictaApp() {
                     <input type="password" className="form-input" placeholder="gsk_..." value={settings.groqKey} onChange={(e) => settings.setGroqKey(e.target.value)} />
                   </div>
                 )}
-
                 <button className="btn-save" onClick={handleSaveSettings}>Salvar</button>
               </div>
             )}
 
-            {/* Tab: Histórico */}
             {activeTab === 'history' && (
               <div className="tab-panel history-panel">
                 <div className="history-header">
@@ -362,7 +414,6 @@ export default function DictaApp() {
               </div>
             )}
 
-            {/* Tab: Temas */}
             {activeTab === 'styles' && (
               <div className="tab-panel styles-panel">
                 <label className="form-label">Escolha um Tema Visual</label>
@@ -390,7 +441,6 @@ export default function DictaApp() {
         </div>
       )}
 
-      {/* Toast com animação de entrada E saída */}
       {showToast && (
         <div className={`toast ${toastExiting ? 'toast-exit' : ''}`}>
           {toastMessage}
