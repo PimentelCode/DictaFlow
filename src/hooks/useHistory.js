@@ -52,5 +52,11 @@ export default function useHistory() {
     setHistoryItems([]);
   }, []);
 
-  return { historyItems, addToHistory, clearHistory, loadHistory };
+  /** Desfaz o "Limpar": regrava a lista que estava antes. */
+  const restoreHistory = useCallback((items) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    setHistoryItems(items);
+  }, []);
+
+  return { historyItems, addToHistory, clearHistory, restoreHistory, loadHistory };
 }

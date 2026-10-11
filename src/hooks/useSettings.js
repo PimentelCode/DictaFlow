@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   GROQ_KEY: 'dictaflow_groq_key',
   DEFAULT_MODE: 'dictaflow_default_mode',
   THEME: 'dictaflow_theme',
+  VOCABULARY: 'dictaflow_vocabulary',
 };
 
 // Configurações de tema
@@ -27,57 +28,53 @@ const THEME_CONFIG = {
   'monochrome': {
     accentColor: '#e5e7eb',
     accentGradient: 'linear-gradient(135deg, #f3f4f6, #9ca3af)',
+    onAccent: '#111318', // ícone escuro: branco some no cinza claro
   },
 };
 
+/** Estado que se grava sozinho no localStorage a cada mudança. */
+function useStoredState(key, fallback) {
+  const [value, setValue] = useState(() => localStorage.getItem(key) || fallback);
+  useEffect(() => { localStorage.setItem(key, value); }, [key, value]);
+  return [value, setValue];
+}
+
+/** Texto livre do campo → lista de termos (vírgula, ponto e vírgula ou linha), sem repetir. */
+export function parseVocabulary(raw) {
+  const seen = new Set();
+  return raw
+    .split(/[\n,;]+/)
+    .map((term) => term.trim())
+    .filter((term) => {
+      const key = term.toLowerCase();
+      if (!term || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
 /**
- * Hook customizado para gerenciar configurações do app.
- * Carrega/salva do localStorage e aplica temas via CSS variables.
+ * Configurações do app. Tudo é salvo na hora, sem botão "Salvar":
+ * a leitura inicial é síncrona, então o primeiro render já vem certo
+ * e a gravação automática nunca sobrescreve o que estava guardado.
  */
 export default function useSettings() {
-  const [provider, setProvider] = useState('gemini');
-  const [geminiKey, setGeminiKey] = useState('');
-  const [openaiKey, setOpenaiKey] = useState('');
-  const [groqKey, setGroqKey] = useState('');
-  const [mode, setMode] = useState('general');
-  const [theme, setTheme] = useState('neon-purple');
+  const [provider, setProvider] = useStoredState(STORAGE_KEYS.PROVIDER, 'gemini');
+  const [geminiKey, setGeminiKey] = useStoredState(STORAGE_KEYS.GEMINI_KEY, '');
+  const [openaiKey, setOpenaiKey] = useStoredState(STORAGE_KEYS.OPENAI_KEY, '');
+  const [groqKey, setGroqKey] = useStoredState(STORAGE_KEYS.GROQ_KEY, '');
+  const [mode, setMode] = useStoredState(STORAGE_KEYS.DEFAULT_MODE, 'general');
+  const [theme, applyTheme] = useStoredState(STORAGE_KEYS.THEME, 'neon-purple');
+  const [vocabularyText, setVocabularyText] = useStoredState(STORAGE_KEYS.VOCABULARY, '');
 
-  // Carrega configurações no mount
   useEffect(() => {
-    setProvider(localStorage.getItem(STORAGE_KEYS.PROVIDER) || 'gemini');
-    setGeminiKey(localStorage.getItem(STORAGE_KEYS.GEMINI_KEY) || '');
-    setOpenaiKey(localStorage.getItem(STORAGE_KEYS.OPENAI_KEY) || '');
-    setGroqKey(localStorage.getItem(STORAGE_KEYS.GROQ_KEY) || '');
-    setMode(localStorage.getItem(STORAGE_KEYS.DEFAULT_MODE) || 'general');
-
-    const savedTheme = localStorage.getItem(STORAGE_KEYS.THEME) || 'neon-purple';
-    applyTheme(savedTheme);
-  }, []);
-
-  const applyTheme = useCallback((themeName) => {
-    setTheme(themeName);
-    localStorage.setItem(STORAGE_KEYS.THEME, themeName);
-
-    const config = THEME_CONFIG[themeName];
-    if (config) {
-      const root = document.documentElement;
-      root.style.setProperty('--accent-color', config.accentColor);
-      root.style.setProperty('--accent-gradient', config.accentGradient);
-    }
-  }, []);
-
-  const setModeAndSave = useCallback((newMode) => {
-    setMode(newMode);
-    localStorage.setItem(STORAGE_KEYS.DEFAULT_MODE, newMode);
-  }, []);
-
-  const saveSettings = useCallback(() => {
-    localStorage.setItem(STORAGE_KEYS.PROVIDER, provider);
-    localStorage.setItem(STORAGE_KEYS.GEMINI_KEY, geminiKey);
-    localStorage.setItem(STORAGE_KEYS.OPENAI_KEY, openaiKey);
-    localStorage.setItem(STORAGE_KEYS.GROQ_KEY, groqKey);
-    localStorage.setItem(STORAGE_KEYS.DEFAULT_MODE, mode);
-  }, [provider, geminiKey, openaiKey, groqKey, mode]);
+    const config = THEME_CONFIG[theme];
+    if (!config) return;
+    const root = document.documentElement;
+    root.style.setProperty('--accent-color', config.accentColor);
+    root.style.setProperty('--accent-gradient', config.accentGradient);
+    root.style.setProperty('--on-accent', config.onAccent || '#fff');
+  }, [theme]);
 
   /**
    * Retorna a API key ativa baseada no provider selecionado.
@@ -97,9 +94,9 @@ export default function useSettings() {
     geminiKey, setGeminiKey,
     openaiKey, setOpenaiKey,
     groqKey, setGroqKey,
-    mode, setMode: setModeAndSave,
+    mode, setMode,
     theme, applyTheme,
-    saveSettings,
+    vocabularyText, setVocabularyText,
     getActiveApiKey,
   };
 }

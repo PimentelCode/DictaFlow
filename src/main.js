@@ -1,22 +1,44 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, clipboard, session } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, clipboard, session, screen } = require('electron');
 const path = require('path');
 const { exec } = require('child_process');
 const fs = require('fs');
+const { callProvider } = require('./ai');
 
 // ─── Constantes ──────────────────────────────────────────────
-const WINDOW_WIDTH = 90;
-const WINDOW_COLLAPSED_HEIGHT = 46;
-const PASTE_HIDE_DELAY_MS = 100;
+const HUD_WIDTH = 320;
+const HUD_HEIGHT = 56;
+const PASTE_DELAY_MS = 90;
 const PASTE_SHOW_DELAY_MS = 80;
+const BOTTOM_MARGIN_PX = 110;
 
-// ─── System Prompts (fonte única de verdade) ─────────────────
-const SYSTEM_PROMPTS = {
-  general: `Transcreva o áudio corrigindo gagueiras, repetições e erros de concordância. Texto limpo, fluido e pontuado. Retorne APENAS o texto final.`,
-  professional: `Transforme o áudio em e-mail/mensagem corporativa. Tom formal, pontuação correta, parágrafos organizados, sem informalidades. Retorne APENAS o texto final.`,
-  casual: `Ajuste o áudio para mensagem amigável de WhatsApp. Remova repetições mas mantenha informalidade natural. Retorne APENAS o texto final.`,
-  programming: `Transforme o áudio em especificação técnica em Markdown com as seções: # Título, ## Problema, ## Objetivo, ## Requisitos, ## Comportamento Atual vs Esperado, ## Critérios de Aceite. Retorne APENAS a documentação final.`,
-  prompt: `Refine o áudio em um prompt de IA eficaz, claro e bem estruturado para ferramentas como ChatGPT/Claude/Gemini. Retorne APENAS o prompt final.`
-};
+// ─── Pré-aquecimento de conexão ──────────────────────────────
+// O upload do áudio só acontece quando o usuário para de falar; se essa for
+// a primeira requisição ao provedor, ela paga DNS + TCP + TLS (~100–300 ms)
+// antes de enviar 1 byte. Enquanto grava, mantemos um socket quente por
+// origem (HEAD mínimo, resposta ignorada; undici reaproveita a conexão).
+const PREWARM_INTERVAL_MS = 3000; // < keep-alive padrão do undici (4 s)
+const PREWARM_ORIGINS = [
+  'https://generativelanguage.googleapis.com',
+  'https://api.openai.com',
+  'https://api.groq.com'
+];
+let prewarmTimer = null;
+
+function prewarmConnections() {
+  for (const origin of PREWARM_ORIGINS) {
+    fetch(origin, { method: 'HEAD', signal: AbortSignal.timeout(PREWARM_INTERVAL_MS - 500) })
+      .catch(() => { /* só interessa abrir o socket, a resposta é descartada */ });
+  }
+}
+
+function startPrewarm() {
+  prewarmConnections();
+  if (!prewarmTimer) prewarmTimer = setInterval(prewarmConnections, PREWARM_INTERVAL_MS);
+}
+
+function stopPrewarm() {
+  if (prewarmTimer) { clearInterval(prewarmTimer); prewarmTimer = null; }
+}
 
 // ─── Single Instance Lock ────────────────────────────────────
 const gotTheLock = app.requestSingleInstanceLock();
@@ -27,26 +49,68 @@ if (!gotTheLock) {
 
 let mainWindow = null;
 let tempVbsPath = '';
+let escapeRegistered = false;
 
+// Segunda instância: em vez de "trazer janela à frente" (o app é invisível por
+// design), apenas dispara o mesmo gesto do atalho.
 app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  }
+  showHud();
+  send('toggle-record');
 });
+
+// ─── Helpers de janela ───────────────────────────────────────
+function send(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+/** Mostra o HUD sem roubar foco do app onde o usuário está digitando,
+ *  no monitor em que ele está trabalhando (o do mouse). */
+function showHud() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isVisible()) {
+    const { width, height } = mainWindow.getBounds();
+    positionBottomCenter(width, height);
+    mainWindow.showInactive();
+  }
+}
+
+function hideHud() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setFocusable(false);
+  mainWindow.hide();
+}
+
+// workArea (não workAreaSize): traz o deslocamento do monitor e da barra de
+// tarefas, então funciona em 2º monitor e com a barra no topo/lateral.
+function positionBottomCenter(width, height) {
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  mainWindow.setBounds({
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + area.height - height - BOTTOM_MARGIN_PX),
+    width,
+    height
+  });
+}
 
 // ─── Criação da Janela Principal ─────────────────────────────
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    width: WINDOW_WIDTH,
-    height: WINDOW_COLLAPSED_HEIGHT,
+    width: HUD_WIDTH,
+    height: HUD_HEIGHT,
+    // Invisibilidade: nasce oculta, fora da taskbar e fora do Alt+Tab.
+    show: false,
+    skipTaskbar: true,
+    focusable: false,
     type: 'toolbar',
     frame: false,
     transparent: true,
+    hasShadow: false,
     alwaysOnTop: true,
     resizable: false,
-    skipTaskbar: true,
+    minimizable: false,
+    maximizable: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -54,22 +118,18 @@ function createMainWindow() {
     }
   });
 
-  if (process.env.NODE_ENV === 'development' || !app.isPackaged) {
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  mainWindow.setMenu(null);
+
+  // NODE_ENV=production força o bundle de dist/ mesmo rodando sem empacotar.
+  if (!app.isPackaged && process.env.NODE_ENV !== 'production') {
     mainWindow.loadURL('http://localhost:5173');
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
-  const { screen } = require('electron');
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width, height } = primaryDisplay.workAreaSize;
-
-  // Posiciona centralizado na parte inferior da tela
-  mainWindow.setPosition(
-    Math.round((width - WINDOW_WIDTH) / 2),
-    Math.round(height - 120)
-  );
-
+  positionBottomCenter(HUD_WIDTH, HUD_HEIGHT);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -78,241 +138,138 @@ function createMainWindow() {
 
 // ─── App Ready ───────────────────────────────────────────────
 app.whenReady().then(() => {
-  // Cria VBScript para injeção de texto (apenas Windows)
+  // VBScript de injeção de texto (apenas Windows).
   if (process.platform === 'win32') {
     tempVbsPath = path.join(app.getPath('temp'), 'dictaflow_paste.vbs');
     fs.writeFileSync(tempVbsPath, 'Set WshShell = WScript.CreateObject("WScript.Shell")\nWshShell.SendKeys "^v"');
   }
 
-  // Permissão de microfone
+  // macOS: sem ícone no Dock (equivalente ao skipTaskbar do Windows).
+  if (process.platform === 'darwin' && app.dock) app.dock.hide();
+
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     callback(permission === 'media');
   });
-
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
     return permission === 'media';
   });
 
   createMainWindow();
 
-  // Atalhos globais (sem duplicata)
-  globalShortcut.register('Super+Control+Space', () => {
-    if (mainWindow) mainWindow.webContents.send('toggle-record');
-  });
+  // Primeiro ditado após abrir o app também começa com socket quente.
+  prewarmConnections();
 
-  globalShortcut.register('Control+Alt+D', () => {
-    if (mainWindow) mainWindow.webContents.send('toggle-record');
+  // ─── Atalhos globais ───────────────────────────────────────
+  // Gravar: mostra o HUD e já começa a gravar (um gesto, não dois).
+  const toggleRecord = () => {
+    showHud();
+    send('toggle-record');
+  };
+  globalShortcut.register('Control+Alt+D', toggleRecord);
+  globalShortcut.register('Super+Control+Space', toggleRecord);
+
+  // Painel de configurações/histórico: precisa de teclado, então ganha foco.
+  globalShortcut.register('Control+Alt+P', () => {
+    showHud();
+    send('toggle-panel');
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
-    }
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
 });
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  stopPrewarm();
   try {
-    if (tempVbsPath && fs.existsSync(tempVbsPath)) {
-      fs.unlinkSync(tempVbsPath);
-    }
+    if (tempVbsPath && fs.existsSync(tempVbsPath)) fs.unlinkSync(tempVbsPath);
   } catch (e) {
     console.error(e);
   }
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  if (process.platform !== 'darwin') app.quit();
 });
 
-// ─── IPC Handlers ────────────────────────────────────────────
+// ─── IPC: janela ─────────────────────────────────────────────
 ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) {
-    win.setIgnoreMouseEvents(ignore, options);
-  }
+  if (win) win.setIgnoreMouseEvents(ignore, options);
 });
 
+// Cresce/encolhe mantendo a base-centro onde está: o HUD não sai do lugar
+// (nem volta pro centro se o usuário arrastou a pílula).
 ipcMain.on('resize-window', (event, targetWidth, targetHeight) => {
-  if (mainWindow) {
-    const bounds = mainWindow.getBounds();
-    // Desloca Y para cima conforme a altura aumenta (mantém alinhado embaixo)
-    const newY = bounds.y + bounds.height - targetHeight;
-    mainWindow.setBounds({
-      x: bounds.x,
-      y: newY,
-      width: targetWidth,
-      height: targetHeight
-    });
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const b = mainWindow.getBounds();
+  mainWindow.setBounds({
+    x: Math.round(b.x + (b.width - targetWidth) / 2),
+    y: b.y + b.height - targetHeight,
+    width: targetWidth,
+    height: targetHeight
+  });
+});
+
+ipcMain.on('hide-window', hideHud);
+
+/**
+ * O HUD é não-focável para nunca roubar o cursor do campo em que o usuário está.
+ * O painel precisa de teclado (chaves de API), então liga o foco sob demanda.
+ */
+ipcMain.on('set-focusable', (event, focusable) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setFocusable(!!focusable);
+  if (focusable) mainWindow.focus();
+});
+
+/** Enquanto grava, Esc vira atalho global de cancelar (descarta sem gastar API)
+ *  e as conexões dos provedores ficam pré-aquecidas para o upload do fim. */
+ipcMain.on('recording-state', (event, isRecording) => {
+  if (isRecording) {
+    if (!escapeRegistered) {
+      escapeRegistered = globalShortcut.register('Escape', () => send('cancel-record'));
+    }
+    startPrewarm();
+  } else {
+    if (escapeRegistered) {
+      globalShortcut.unregister('Escape');
+      escapeRegistered = false;
+    }
+    stopPrewarm();
   }
 });
 
 ipcMain.on('paste-text', (event, text) => {
   clipboard.writeText(text);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
 
-  if (mainWindow) {
-    mainWindow.hide();
-  }
+  // Se o painel estiver focado, nós somos o app ativo: esconder devolve o foco
+  // ao app anterior antes do Ctrl+V. Com o HUD não-focável isso é desnecessário.
+  const needsHide = mainWindow.isFocusable();
+  if (needsHide) mainWindow.hide();
 
-  // Injeção de texto via simulação de Ctrl+V
   if (process.platform === 'win32' && tempVbsPath) {
     setTimeout(() => {
       exec(`wscript.exe "${tempVbsPath}"`, (err) => {
-        if (err) {
-          console.error('Falha ao injetar texto via VBScript:', err);
-        }
-        setTimeout(() => {
-          if (mainWindow) mainWindow.show();
-        }, PASTE_SHOW_DELAY_MS);
+        if (err) console.error('Falha ao injetar texto via VBScript:', err);
+        if (needsHide) setTimeout(() => showHud(), PASTE_SHOW_DELAY_MS);
       });
-    }, PASTE_HIDE_DELAY_MS);
+    }, PASTE_DELAY_MS);
   } else {
-    // Fallback cross-platform: apenas copia para clipboard, sem injeção
     console.log('Plataforma não-Windows: texto copiado para clipboard (sem injeção automática).');
-    setTimeout(() => {
-      if (mainWindow) mainWindow.show();
-    }, PASTE_SHOW_DELAY_MS);
+    if (needsHide) setTimeout(() => showHud(), PASTE_SHOW_DELAY_MS);
   }
 });
 
-// ─── Chamada de API de IA (Main Process) ─────────────────────
-ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audio, audioType }) => {
+// ─── Chamada de API de IA ────────────────────────────────────
+// A lógica de chamada + fallback de modelo vive em src/ai.js (testável sem
+// Electron). Aqui o handler só despacha e define o envelope de resposta.
+ipcMain.handle('call-ai-api', async (event, { provider, apiKey, mode, base64Audio, audioType, vocabulary }) => {
   try {
-    const promptText = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.general;
-    const buffer = Buffer.from(base64Audio, 'base64');
-
-    if (provider === 'gemini') {
-      if (!apiKey) throw new Error('Chave API do Gemini não informada.');
-
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { inlineData: { mimeType: audioType || 'audio/webm', data: base64Audio } },
-              { text: promptText }
-            ]
-          }]
-        })
-      });
-
-      if (!response.ok) {
-        const errJson = await response.json().catch(() => ({}));
-        const errMsg = errJson.error?.message || `HTTP ${response.status}`;
-        throw new Error(`Gemini: ${errMsg}`);
-      }
-
-      const data = await response.json();
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) throw new Error('Nenhuma resposta retornada do Gemini.');
-      return { success: true, text };
-    }
-
-    else if (provider === 'openai') {
-      if (!apiKey) throw new Error('Chave API da OpenAI não informada.');
-
-      const fileBlob = new Blob([buffer], { type: audioType || 'audio/webm' });
-      const formData = new FormData();
-      formData.append('file', fileBlob, 'audio.webm');
-      formData.append('model', 'whisper-1');
-      formData.append('language', 'pt');
-
-      const whisperRes = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${apiKey}` },
-        body: formData
-      });
-
-      if (!whisperRes.ok) {
-        const errJson = await whisperRes.json().catch(() => ({}));
-        const errMsg = errJson.error?.message || `HTTP ${whisperRes.status}`;
-        throw new Error(`OpenAI Whisper: ${errMsg}`);
-      }
-
-      const whisperData = await whisperRes.json();
-      const rawText = whisperData.text;
-
-      const chatRes = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [
-            { role: 'system', content: promptText },
-            { role: 'user', content: `Texto original ditado: "${rawText}"` }
-          ],
-          temperature: 0.3
-        })
-      });
-
-      if (!chatRes.ok) {
-        const errJson = await chatRes.json().catch(() => ({}));
-        const errMsg = errJson.error?.message || `HTTP ${chatRes.status}`;
-        throw new Error(`OpenAI GPT: ${errMsg}`);
-      }
-
-      const chatData = await chatRes.json();
-      return { success: true, text: chatData.choices?.[0]?.message?.content || '' };
-    }
-
-    else if (provider === 'groq') {
-      if (!apiKey) throw new Error('Chave API da Groq não informada.');
-
-      const fileBlob = new Blob([buffer], { type: audioType || 'audio/webm' });
-      const formData = new FormData();
-      formData.append('file', fileBlob, 'audio.webm');
-      formData.append('model', 'whisper-large-v3');
-      formData.append('language', 'pt');
-
-      const whisperRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${apiKey}` },
-        body: formData
-      });
-
-      if (!whisperRes.ok) {
-        const errJson = await whisperRes.json().catch(() => ({}));
-        const errMsg = errJson.error?.message || `HTTP ${whisperRes.status}`;
-        throw new Error(`Groq Whisper: ${errMsg}`);
-      }
-
-      const whisperData = await whisperRes.json();
-      const rawText = whisperData.text;
-
-      const chatRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          model: 'llama-3.1-8b-instant',
-          messages: [
-            { role: 'system', content: promptText },
-            { role: 'user', content: `Texto original ditado: "${rawText}"` }
-          ],
-          temperature: 0.3
-        })
-      });
-
-      if (!chatRes.ok) {
-        const errJson = await chatRes.json().catch(() => ({}));
-        const errMsg = errJson.error?.message || `HTTP ${chatRes.status}`;
-        throw new Error(`Groq LLaMA: ${errMsg}`);
-      }
-
-      const chatData = await chatRes.json();
-      return { success: true, text: chatData.choices?.[0]?.message?.content || '' };
-    }
-
-    throw new Error('Provedor desconhecido.');
+    const { text } = await callProvider({ provider, apiKey, mode, base64Audio, audioType, vocabulary });
+    return { success: true, text };
   } catch (error) {
     console.error('AI API Execution Error:', error);
     return { success: false, error: error.message };
