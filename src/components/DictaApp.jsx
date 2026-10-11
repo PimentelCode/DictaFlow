@@ -1,399 +1,606 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import logoTransparent from '../assets/logo_transparent.png';
-import useAudioRecorder from '../hooks/useAudioRecorder';
-import useSettings from '../hooks/useSettings';
+import useAudioRecorder, { MAX_RECORDING_MS, blobIsSilence } from '../hooks/useAudioRecorder';
+import useSettings, { parseVocabulary } from '../hooks/useSettings';
 import useHistory from '../hooks/useHistory';
+import HistoryPane from './HistoryPane';
+import MODELS from '../models.json';
+import { MicIcon, CheckIcon, AlertIcon, MoreIcon, CloseIcon, CycleIcon, EyeIcon, EyeOffIcon, KeyIcon } from './Icons';
 
 // ─── Constantes ──────────────────────────────────────────────
-const WINDOW_WIDTH = 380;
-const WINDOW_COLLAPSED_HEIGHT = 70;
-const WINDOW_EXPANDED_HEIGHT = 460;
-const SUCCESS_RESET_DELAY_MS = 2000;
-const ERROR_RESET_DELAY_MS = 4000;
-const TOAST_DURATION_MS = 2000;
+const HUD_WIDTH = 320;
+const HUD_HEIGHT = 56;
+const PANEL_HEIGHT = 486;
+
+const CLOCK_TICK_MS = 200;
+
+const SUCCESS_RESET_DELAY_MS = 1200;
+const ERROR_RESET_DELAY_MS = 3500;
+const TOAST_DURATION_MS = 2200;
+const UNDO_TOAST_DURATION_MS = 5000;
+const TOAST_EXIT_MS = 220;
+const AUTO_HIDE_DELAY_MS = 500;
+const WARN_REMAINING_MS = 20000;
+const PANEL_LEAVE_CLOSE_MS = 700;
+
+const MODES = [
+  { id: 'general', label: 'Geral' },
+  { id: 'professional', label: 'E-mail' },
+  { id: 'casual', label: 'WhatsApp' },
+  { id: 'programming', label: 'Código' },
+  { id: 'prompt', label: 'Prompt' }
+];
+
+// Modelo exibido = primário de cada lista em src/models.json (a mesma que src/ai.js usa).
+const PROVIDERS = [
+  { id: 'gemini', label: 'Gemini', model: MODELS.gemini[0], placeholder: 'AIzaSy…', keyUrl: 'aistudio.google.com/apikey' },
+  { id: 'openai', label: 'OpenAI', model: `${MODELS.openai.whisper[0]} + ${MODELS.openai.text[0]}`, placeholder: 'sk-proj-…', keyUrl: 'platform.openai.com/api-keys' },
+  { id: 'groq', label: 'Groq', model: `${MODELS.groq.whisper[0]} + ${MODELS.groq.text[0]}`, placeholder: 'gsk_…', keyUrl: 'console.groq.com/keys' }
+];
+
+const THEMES = [
+  { id: 'neon-purple', label: 'Violeta', className: 'swatch-purple' },
+  { id: 'cyber-green', label: 'Esmeralda', className: 'swatch-green' },
+  { id: 'ocean-blue', label: 'Oceano', className: 'swatch-blue' },
+  { id: 'monochrome', label: 'Mono', className: 'swatch-mono' }
+];
+
+const TABS = [['ia', 'IA'], ['history', 'Histórico'], ['theme', 'Tema']];
+
+const modeLabel = (id) => (MODES.find((m) => m.id === id) || MODES[0]).label;
+
+function formatClock(ms) {
+  const total = Math.floor(ms / 1000);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Relógio da gravação. Escreve direto no DOM (textContent/classe/--progress)
+ * em vez de virar estado React: a aplicação inteira deixa de re-renderizar
+ * 5x por segundo enquanto o usuário fala.
+ */
+function RecordTimer({ startedAtRef, railElRef }) {
+  const wrapRef = useRef(null);
+  const timeRef = useRef(null);
+
+  useEffect(() => {
+    const startedAt = startedAtRef.current || Date.now();
+    const wrap = wrapRef.current;
+    const time = timeRef.current;
+    const rail = railElRef.current;
+
+    const tick = () => {
+      const elapsed = Date.now() - startedAt;
+      if (time) time.textContent = formatClock(elapsed);
+      if (wrap) wrap.classList.toggle('warn', MAX_RECORDING_MS - elapsed < WARN_REMAINING_MS);
+      if (rail) rail.style.setProperty('--progress', String(Math.min(1, elapsed / MAX_RECORDING_MS)));
+    };
+    tick();
+    const id = setInterval(tick, CLOCK_TICK_MS);
+    return () => clearInterval(id);
+  }, [startedAtRef, railElRef]);
+
+  return (
+    <span className="clock" ref={wrapRef}>
+      <span ref={timeRef}>00:00</span> · <kbd>Esc</kbd> descarta
+    </span>
+  );
+}
+
+const Keys = ({ keys }) => keys.split('+').map((k) => <kbd key={k}>{k}</kbd>);
 
 export default function DictaApp() {
   // ─── Estados ─────────────────────────────────────────────
-  const [status, setStatus] = useState('Idle'); // Idle, Recording, Processing, Success, Error
+  const [status, setStatus] = useState('Idle'); // Idle | Recording | Processing | Success | Error
   const [statusText, setStatusText] = useState('Pronto');
-  const [showDashboard, setShowDashboard] = useState(false);
-  const [activeTab, setActiveTab] = useState('settings');
+  const [showPanel, setShowPanel] = useState(false);
+  const [activeTab, setActiveTab] = useState('ia');
+  const [showKey, setShowKey] = useState(false);
 
-  // Toasts
-  const [toastMessage, setToastMessage] = useState('');
-  const [showToast, setShowToast] = useState(false);
-  const [toastExiting, setToastExiting] = useState(false);
+  const [toast, setToast] = useState(null); // { message, isError, exiting, action? }
 
-  // Confirmação inline para limpar histórico
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
-
-  // ─── Hooks customizados ──────────────────────────────────
-  const { isRecording, startRecording: startAudioRecording, stopRecording: stopAudioRecording } = useAudioRecorder();
+  // ─── Hooks ───────────────────────────────────────────────
+  const { isRecording: micActive, startedAtRef, startRecording, stopRecording, cancelRecording } = useAudioRecorder();
   const settings = useSettings();
-  const { historyItems, addToHistory, clearHistory: doClearHistory } = useHistory();
+  const { historyItems, addToHistory, clearHistory: doClearHistory, restoreHistory } = useHistory();
 
-  // ─── Refs ────────────────────────────────────────────────
+  // ─── Refs de leitura em callbacks assíncronos ────────────
   const statusRef = useRef(status);
+  const panelRef = useRef(showPanel);
   const modeRef = useRef(settings.mode);
+  const providerRef = useRef(settings.provider);
+  const apiKeyRef = useRef(settings.getActiveApiKey);
+  const vocabularyRef = useRef([]);
+  const toastRef = useRef(toast);
+  const toastTimersRef = useRef([]);
+  const resetTimerRef = useRef(null);
+  const hideTimerRef = useRef(null);
+  const leaveTimerRef = useRef(null);
+  const panelElRef = useRef(null);
+  const railElRef = useRef(null);
 
   useEffect(() => { statusRef.current = status; }, [status]);
+  useEffect(() => { panelRef.current = showPanel; }, [showPanel]);
   useEffect(() => { modeRef.current = settings.mode; }, [settings.mode]);
-
-  // Refs para evitar stale closure no processAudio
-  const providerRef = useRef(settings.provider);
-  const getActiveApiKeyRef = useRef(settings.getActiveApiKey);
   useEffect(() => { providerRef.current = settings.provider; }, [settings.provider]);
-  useEffect(() => { getActiveApiKeyRef.current = settings.getActiveApiKey; }, [settings.getActiveApiKey]);
+  useEffect(() => { apiKeyRef.current = settings.getActiveApiKey; }, [settings.getActiveApiKey]);
+  useEffect(() => { vocabularyRef.current = parseVocabulary(settings.vocabularyText); }, [settings.vocabularyText]);
+  useEffect(() => { toastRef.current = toast; }, [toast]);
 
-  // ─── Atalho global do Electron ───────────────────────────
+  // Esc só é atalho global enquanto o microfone está de fato aberto.
+  // Espelhar o estado do hook cobre também o auto-stop por tempo máximo.
+  useEffect(() => { window.api?.setRecordingState(micActive); }, [micActive]);
+
+  // ─── Janela ──────────────────────────────────────────────
   useEffect(() => {
-    if (window.api && window.api.onToggleRecord) {
-      const unsubscribe = window.api.onToggleRecord(() => {
-        const curStatus = statusRef.current;
-        if (curStatus === 'Recording') {
-          handleStopRecording();
-        } else if (curStatus === 'Idle' || curStatus === 'Error' || curStatus === 'Success') {
-          handleStartRecording();
-        }
-      });
-      return unsubscribe;
-    }
+    window.api?.resizeWindow(HUD_WIDTH, showPanel ? PANEL_HEIGHT : HUD_HEIGHT);
+    // O HUD é não-focável para não roubar o cursor do campo de destino;
+    // o painel precisa de teclado, então liga o foco só enquanto está aberto.
+    window.api?.setFocusable(showPanel);
+  }, [showPanel]);
+
+  const scheduleHide = useCallback(() => {
+    clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = setTimeout(() => {
+      if (!panelRef.current && statusRef.current === 'Idle') window.api?.hideWindow();
+    }, AUTO_HIDE_DELAY_MS);
   }, []);
 
-  // ─── Gravação ────────────────────────────────────────────
-  const handleStartRecording = useCallback(async () => {
-    const success = await startAudioRecording((audioBlob) => {
-      processAudio(audioBlob);
-    });
-    if (success) {
-      setStatus('Recording');
-      setStatusText('Gravando...');
-    } else {
-      setStatus('Error');
-      setStatusText('Erro Microfone');
-      triggerToast('Erro ao acessar o microfone', true);
-      setTimeout(() => {
-        setStatus('Idle');
-        setStatusText('Pronto');
-      }, ERROR_RESET_DELAY_MS);
+  const resetToIdle = useCallback((delay) => {
+    clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
+      setStatus('Idle');
+      setStatusText('Pronto');
+      scheduleHide();
+    }, delay);
+  }, [scheduleHide]);
+
+  // ─── Aviso (toast) ───────────────────────────────────────
+  // Com o painel fechado o aviso aparece na 2ª linha do HUD;
+  // com o painel aberto ele flutua no pé do painel.
+  const triggerToast = useCallback((message, isError = false, action = null) => {
+    toastTimersRef.current.forEach(clearTimeout);
+    toastTimersRef.current = [];
+    setToast({ message, isError, exiting: false, action });
+    toastTimersRef.current.push(setTimeout(() => {
+      setToast((prev) => (prev ? { ...prev, exiting: true } : prev));
+      toastTimersRef.current.push(setTimeout(() => setToast(null), TOAST_EXIT_MS));
+    }, action ? UNDO_TOAST_DURATION_MS : TOAST_DURATION_MS));
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    toastTimersRef.current.forEach(clearTimeout);
+    toastTimersRef.current = [];
+    setToast(null);
+  }, []);
+
+  useEffect(() => () => {
+    toastTimersRef.current.forEach(clearTimeout);
+    clearTimeout(resetTimerRef.current);
+    clearTimeout(hideTimerRef.current);
+    clearTimeout(leaveTimerRef.current);
+  }, []);
+
+  // ─── Resultado ───────────────────────────────────────────
+  const handleError = useCallback((msg) => {
+    console.error('DictaFlow:', msg);
+    setStatus('Error');
+    setStatusText('Falhou');
+    triggerToast(msg, true);
+    resetToIdle(ERROR_RESET_DELAY_MS);
+  }, [triggerToast, resetToIdle]);
+
+  const handleDelivery = useCallback((text) => {
+    if (!text || !text.trim()) {
+      handleError('Nenhuma fala reconhecida.');
+      return;
     }
-  }, [startAudioRecording]);
+    setStatus('Success');
+    setStatusText('Colado');
+    addToHistory(text, modeRef.current);
+    window.api?.pasteText(text);
+    resetToIdle(SUCCESS_RESET_DELAY_MS);
+  }, [addToHistory, handleError, resetToIdle]);
 
-  const handleStopRecording = useCallback(() => {
-    stopAudioRecording();
-  }, [stopAudioRecording]);
-
-  const handleToggleRecord = () => {
-    if (status === 'Recording') {
-      handleStopRecording();
-    } else {
-      handleStartRecording();
+  // ─── Processamento ───────────────────────────────────────
+  const processAudio = useCallback(async (audioBlob) => {
+    // Silêncio? Nem vira "Processando": nada sai do computador.
+    if (await blobIsSilence(audioBlob)) {
+      handleError('Não identifiquei sua voz.');
+      return;
     }
-  };
 
-  // ─── Processamento de Áudio ──────────────────────────────
-  const processAudio = async (audioBlob) => {
     setStatus('Processing');
-    setStatusText('Processando IA...');
+    setStatusText('Processando');
 
     const audioType = audioBlob.type || 'audio/webm';
-
     const reader = new FileReader();
-    reader.readAsDataURL(audioBlob);
+    reader.onerror = () => handleError('Falha ao ler o áudio gravado.');
     reader.onloadend = async () => {
       try {
-        const base64Audio = reader.result.split(',')[1];
-
-        // Usa refs para pegar valores ATUAIS (evita stale closure)
         const response = await window.api.callAiApi({
           provider: providerRef.current,
-          apiKey: getActiveApiKeyRef.current(),
+          apiKey: apiKeyRef.current(),
           mode: modeRef.current,
-          base64Audio,
-          audioType
+          base64Audio: String(reader.result).split(',')[1],
+          audioType,
+          vocabulary: vocabularyRef.current
         });
-
-        if (response.success) {
-          handleDelivery(response.text);
-        } else {
-          handleError(response.error || 'Erro desconhecido');
-        }
+        if (response.success) handleDelivery(response.text);
+        else handleError(response.error || 'Erro desconhecido.');
       } catch (err) {
         handleError(err.message);
       }
     };
-  };
+    reader.readAsDataURL(audioBlob);
+  }, [handleDelivery, handleError]);
 
-  // ─── Entrega de resultado ────────────────────────────────
-  const handleDelivery = (text) => {
-    if (!text || !text.trim()) {
-      handleError('Áudio sem texto.');
+  // ─── Gravação ────────────────────────────────────────────
+  const beginRecording = useCallback(async () => {
+    clearTimeout(resetTimerRef.current);
+    clearTimeout(hideTimerRef.current);
+
+    if (!apiKeyRef.current()) {
+      // O cartão "Falta só a chave" no topo da aba IA já explica o que fazer.
+      setShowPanel(true);
+      setActiveTab('ia');
       return;
     }
 
-    setStatus('Success');
-    setStatusText('Copiado!');
-
-    addToHistory(text, modeRef.current);
-
-    if (window.api && window.api.pasteText) {
-      window.api.pasteText(text);
+    const started = await startRecording(processAudio);
+    if (started) {
+      setStatus('Recording');
+      setStatusText('Ouvindo');
+    } else {
+      handleError('Microfone indisponível.');
     }
+  }, [startRecording, processAudio, handleError]);
 
-    setTimeout(() => {
-      setStatus('Idle');
-      setStatusText('Pronto');
-    }, SUCCESS_RESET_DELAY_MS);
+  const endRecording = stopRecording;
+
+  const abortRecording = useCallback(() => {
+    cancelRecording();
+    setStatus('Idle');
+    setStatusText('Pronto');
+    triggerToast('Gravação descartada.');
+    scheduleHide();
+  }, [cancelRecording, triggerToast, scheduleHide]);
+
+  const toggleRecording = useCallback(() => {
+    if (statusRef.current === 'Recording') endRecording();
+    else if (statusRef.current !== 'Processing') beginRecording();
+  }, [beginRecording, endRecording]);
+
+  // ─── Atalhos globais ─────────────────────────────────────
+  useEffect(() => {
+    const unsubs = [
+      window.api?.onToggleRecord(() => toggleRecording()),
+      window.api?.onCancelRecord(() => {
+        if (statusRef.current === 'Recording') abortRecording();
+      }),
+      window.api?.onTogglePanel(() => setShowPanel((prev) => !prev))
+    ];
+    return () => unsubs.forEach((fn) => fn && fn());
+  }, [toggleRecording, abortRecording]);
+
+  // ─── Ações do painel ─────────────────────────────────────
+  const nextMode = MODES[(MODES.findIndex((m) => m.id === settings.mode) + 1) % MODES.length];
+  const cycleMode = useCallback(() => settings.setMode(nextMode.id), [settings, nextMode]);
+
+  const closePanel = useCallback(() => {
+    clearTimeout(leaveTimerRef.current);
+    setShowPanel(false);
+    setShowKey(false);
+    scheduleHide();
+  }, [scheduleHide]);
+
+  // Painel fecha sozinho quando o mouse sai da janela, a menos que
+  // haja um campo em edição ou um "Desfazer" ainda na tela.
+  const handleMouseLeave = () => {
+    if (!panelRef.current) return;
+    clearTimeout(leaveTimerRef.current);
+    leaveTimerRef.current = setTimeout(() => {
+      const editing = panelElRef.current?.contains(document.activeElement)
+        && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+      if (panelRef.current && !editing && !toastRef.current?.action) closePanel();
+    }, PANEL_LEAVE_CLOSE_MS);
   };
+  const handleMouseEnter = () => clearTimeout(leaveTimerRef.current);
 
-  // ─── Tratamento de erro (sem alert bloqueante) ───────────
-  const handleError = (msg) => {
-    console.error('API Error:', msg);
-    setStatus('Error');
-    setStatusText(msg.length > 18 ? msg.slice(0, 15) + '...' : msg);
-
-    // Toast não-bloqueante em vez de alert()
-    triggerToast(`Erro: ${msg}`, true);
-
-    setTimeout(() => {
-      setStatus('Idle');
-      setStatusText('Pronto');
-    }, ERROR_RESET_DELAY_MS);
-  };
-
-
-  // ─── Dashboard ───────────────────────────────────────────
-  const toggleDashboard = () => {
-    const nextState = !showDashboard;
-    setShowDashboard(nextState);
-    setShowClearConfirm(false);
-
-    if (window.api && window.api.resizeWindow) {
-      if (nextState) {
-        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_EXPANDED_HEIGHT);
-      } else {
-        window.api.resizeWindow(WINDOW_WIDTH, WINDOW_COLLAPSED_HEIGHT);
-      }
-    }
-  };
-
-  // ─── Toast com animação de saída ─────────────────────────
-  const triggerToast = (msg, isError = false) => {
-    setToastMessage(msg);
-    setToastExiting(false);
-    setShowToast(true);
-    setTimeout(() => {
-      setToastExiting(true);
-      setTimeout(() => setShowToast(false), 300); // duração do fade-out
-    }, TOAST_DURATION_MS);
-  };
-
-  // ─── Clipboard & Histórico ───────────────────────────────
-  const copyToClipboard = (text) => {
+  // Estáveis de propósito: são props do HistoryPane memoizado — se mudarem
+  // de identidade a cada render, cada tecla digitada re-renderiza as 50 cartas.
+  const copyToClipboard = useCallback((text) => {
     navigator.clipboard.writeText(text);
-    triggerToast('Copiado!');
-  };
+  }, []);
 
-  const pasteHistoryItem = (text) => {
-    if (window.api && window.api.pasteText) {
-      window.api.pasteText(text);
-      triggerToast('Injetado!');
-    }
-  };
+  const pasteHistoryItem = useCallback((text) => {
+    window.api?.pasteText(text);
+    triggerToast('Colado no cursor.');
+  }, [triggerToast]);
 
-  const handleClearHistory = () => {
+  const handleClearHistory = useCallback(() => {
+    const previous = historyItems;
     doClearHistory();
-    setShowClearConfirm(false);
-    triggerToast('Histórico limpo!');
+    triggerToast('Histórico limpo.', false, {
+      label: 'Desfazer',
+      run: () => { restoreHistory(previous); dismissToast(); }
+    });
+  }, [historyItems, doClearHistory, restoreHistory, triggerToast, dismissToast]);
+
+  const onTabKeyDown = (e) => {
+    const i = TABS.findIndex(([id]) => id === activeTab);
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    const [id] = TABS[(i + step + TABS.length) % TABS.length];
+    setActiveTab(id);
+    e.currentTarget.parentElement.querySelector(`[data-tab="${id}"]`)?.focus();
   };
 
-  const handleSaveSettings = () => {
-    settings.saveSettings();
-    triggerToast('Configurações salvas!');
-  };
+  // ─── Derivados de render ─────────────────────────────────
+  const isRecording = status === 'Recording';
+  const isProcessing = status === 'Processing';
+  const activeProvider = PROVIDERS.find((p) => p.id === settings.provider) || PROVIDERS[0];
+  const providerKey = {
+    gemini: settings.geminiKey,
+    openai: settings.openaiKey,
+    groq: settings.groqKey
+  }[settings.provider];
+  const setProviderKey = {
+    gemini: settings.setGeminiKey,
+    openai: settings.setOpenaiKey,
+    groq: settings.setGroqKey
+  }[settings.provider];
+  const hasKey = Boolean(providerKey && providerKey.trim());
+  const vocabularyCount = parseVocabulary(settings.vocabularyText).length;
+  const hudMessage = toast && !showPanel ? toast : null;
 
+  const recordIcon = isRecording
+    ? <span className="wave"><i /><i /><i /><i /><i /></span>
+    : isProcessing ? <span className="spinner" />
+    : status === 'Success' ? <CheckIcon size={18} />
+    : status === 'Error' ? <AlertIcon size={18} />
+    : <MicIcon size={18} />;
 
+  let hint;
+  if (isRecording) {
+    hint = <RecordTimer startedAtRef={startedAtRef} railElRef={railElRef} />;
+  } else if (hudMessage) {
+    hint = <span className={hudMessage.isError ? 'hint-error' : ''} title={hudMessage.message}>{hudMessage.message}</span>;
+  } else if (status === 'Success') {
+    hint = `No cursor · ${modeLabel(settings.mode)}`;
+  } else if (isProcessing) {
+    hint = `${activeProvider.label} · ${modeLabel(settings.mode)}`;
+  } else if (!hasKey) {
+    hint = <span className="hint-warn">Falta a chave de API</span>;
+  } else {
+    hint = <><Keys keys="Ctrl+Alt+D" /> · {activeProvider.label}</>;
+  }
 
-  // ─── Render ──────────────────────────────────────────────
   return (
-    <div className="main-layout">
-      {/* Cápsula Flutuante — sempre expandida, clique para interagir */}
-      <div className="capsule-container expanded">
+    <div className="app" onMouseLeave={handleMouseLeave} onMouseEnter={handleMouseEnter}>
+      {/* ─── HUD ─────────────────────────────────────────── */}
+      <div className={`hud state-${status.toLowerCase()}`}>
         <button
-          className={`record-btn interactive-element ${status === 'Recording' ? 'recording' : ''} ${status === 'Processing' ? 'processing' : ''}`}
-          onClick={handleToggleRecord}
-          title="Gravar (Ctrl+Win+Espaço / Ctrl+Alt+D)"
+          className="hud-record interactive"
+          onClick={toggleRecording}
+          disabled={isProcessing}
+          aria-label={isRecording ? 'Parar e transcrever' : 'Gravar'}
+          title={isRecording ? 'Parar e transcrever (Ctrl+Alt+D) · Esc descarta' : 'Gravar (Ctrl+Alt+D)'}
         >
-          {status === 'Recording' ? (
-            <div className="sound-wave interactive-element">
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-              <span className="bar"></span>
-            </div>
-          ) : status === 'Processing' ? (
-            <div className="spinner interactive-element"></div>
-          ) : (
-            <svg className="record-icon" viewBox="0 0 24 24">
-              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 14H5c0 3.41 2.72 6.23 6 6.72V24h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>
-            </svg>
-          )}
+          <span className="hud-record-icon" key={status}>{recordIcon}</span>
         </button>
 
-        <div className={`status-text ${status === 'Recording' ? 'recording' : ''} ${status === 'Processing' ? 'processing' : ''}`}>
-          {statusText}
+        <div className="hud-status" aria-live="polite">
+          <span className="hud-label" key={statusText}>{statusText}</span>
+          <span className="hud-hint">{hint}</span>
         </div>
 
-        <select
-          className="mode-selector interactive-element"
-          value={settings.mode}
-          onChange={(e) => settings.setMode(e.target.value)}
+        <button
+          className="hud-mode interactive"
+          onClick={cycleMode}
+          aria-label={`Modo ${modeLabel(settings.mode)}. Trocar para ${nextMode.label}`}
+          title={`Modo ${modeLabel(settings.mode)} · clique para ${nextMode.label}`}
         >
-          <option value="general">Geral</option>
-          <option value="professional">E-mail</option>
-          <option value="casual">WhatsApp</option>
-          <option value="programming">Programação</option>
-          <option value="prompt">Prompt IA</option>
-        </select>
+          <span className="hud-mode-label" key={settings.mode}>{modeLabel(settings.mode)}</span>
+          <CycleIcon size={11} />
+        </button>
 
         <button
-          className={`settings-btn interactive-element ${showDashboard ? 'active-dash' : ''}`}
-          onClick={toggleDashboard}
-          title="Ver Histórico / Configurações"
+          className={`hud-gear interactive ${showPanel ? 'on' : ''}`}
+          onClick={() => (showPanel ? closePanel() : setShowPanel(true))}
+          aria-label={showPanel ? 'Fechar painel' : 'Abrir painel'}
+          aria-expanded={showPanel}
+          title="Painel (Ctrl+Alt+P)"
         >
-          <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
+          <MoreIcon size={15} />
         </button>
+
+        <span
+          className="hud-rail"
+          ref={railElRef}
+          style={{ '--progress': isRecording ? 0 : 1 }}
+          aria-hidden="true"
+        />
       </div>
 
-      {/* Painel Dashboard */}
-      {showDashboard && (
-        <div className="dashboard-panel interactive-element">
-          <img src={logoTransparent} className="app-logo-header" alt="DictaFlow" />
-
-          <div className="tab-navigation">
-            <button className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => setActiveTab('settings')}>
-              IA & Modo
-            </button>
-            <button className={`tab-btn ${activeTab === 'history' ? 'active' : ''}`} onClick={() => setActiveTab('history')}>
-              Histórico
-            </button>
-            <button className={`tab-btn ${activeTab === 'styles' ? 'active' : ''}`} onClick={() => setActiveTab('styles')}>
-              Temas
+      {/* ─── Painel ──────────────────────────────────────── */}
+      {showPanel && (
+        <div
+          className="panel interactive"
+          ref={panelElRef}
+          onKeyDown={(e) => { if (e.key === 'Escape') closePanel(); }}
+        >
+          <div className="tabs" role="tablist" aria-label="Painel">
+            {TABS.map(([id, label]) => (
+              <button
+                key={id}
+                data-tab={id}
+                role="tab"
+                aria-selected={activeTab === id}
+                tabIndex={activeTab === id ? 0 : -1}
+                className={`tab ${activeTab === id ? 'on' : ''}`}
+                onClick={() => setActiveTab(id)}
+                onKeyDown={onTabKeyDown}
+              >
+                {label}
+                {id === 'history' && historyItems.length > 0 && <span className="tab-count">{historyItems.length}</span>}
+              </button>
+            ))}
+            <button className="icon-btn tab-close" onClick={closePanel} aria-label="Fechar painel" title="Fechar (Esc)">
+              <CloseIcon size={14} />
             </button>
           </div>
 
-          <div className="dashboard-content">
-            {/* Tab: Configurações */}
-            {activeTab === 'settings' && (
-              <div className="tab-panel">
-                <div className="form-group">
-                  <label className="form-label">Provedor</label>
-                  <select className="form-select" value={settings.provider} onChange={(e) => settings.setProvider(e.target.value)}>
-                    <option value="gemini">Google Gemini API (Direto)</option>
-                    <option value="openai">OpenAI (Whisper + GPT)</option>
-                    <option value="groq">Groq (Whisper + LLaMA)</option>
-                  </select>
-                </div>
-
-                {settings.provider === 'gemini' && (
-                  <div className="form-group">
-                    <label className="form-label">Gemini API Key</label>
-                    <input type="password" className="form-input" placeholder="AIzaSy..." value={settings.geminiKey} onChange={(e) => settings.setGeminiKey(e.target.value)} />
-                  </div>
-                )}
-                {settings.provider === 'openai' && (
-                  <div className="form-group">
-                    <label className="form-label">OpenAI API Key</label>
-                    <input type="password" className="form-input" placeholder="sk-proj-..." value={settings.openaiKey} onChange={(e) => settings.setOpenaiKey(e.target.value)} />
-                  </div>
-                )}
-                {settings.provider === 'groq' && (
-                  <div className="form-group">
-                    <label className="form-label">Groq API Key</label>
-                    <input type="password" className="form-input" placeholder="gsk_..." value={settings.groqKey} onChange={(e) => settings.setGroqKey(e.target.value)} />
-                  </div>
-                )}
-
-                <button className="btn-save" onClick={handleSaveSettings}>Salvar</button>
-              </div>
-            )}
-
-            {/* Tab: Histórico */}
-            {activeTab === 'history' && (
-              <div className="tab-panel history-panel">
-                <div className="history-header">
-                  <span>Ditados recentes</span>
-                  {historyItems.length > 0 && !showClearConfirm && (
-                    <button className="btn-clear-history" onClick={() => setShowClearConfirm(true)}>Limpar</button>
-                  )}
-                  {showClearConfirm && (
-                    <div className="clear-confirm">
-                      <span>Tem certeza?</span>
-                      <button className="btn-confirm-yes" onClick={handleClearHistory}>Sim</button>
-                      <button className="btn-confirm-no" onClick={() => setShowClearConfirm(false)}>Não</button>
+          <div className="panel-body" role="tabpanel">
+            {activeTab === 'ia' && (
+              <div className="pane">
+                {!hasKey && (
+                  <div className="onboard">
+                    <div className="onboard-icon"><KeyIcon size={16} /></div>
+                    <div>
+                      <p className="onboard-title">Falta só a chave</p>
+                      <ol className="onboard-steps">
+                        <li>Escolha o provedor abaixo.</li>
+                        <li>Crie a chave em <span className="url">{activeProvider.keyUrl}</span> e cole no campo.</li>
+                        <li>Aperte <Keys keys="Ctrl+Alt+D" /> e fale.</li>
+                      </ol>
                     </div>
-                  )}
-                </div>
-                <div className="history-list">
-                  {historyItems.length === 0 ? (
-                    <div className="history-empty">Histórico vazio.</div>
-                  ) : (
-                    historyItems.map((item) => (
-                      <div key={item.id} className="history-card">
-                        <div className="history-card-header">
-                          <span className="history-badge">{item.mode}</span>
-                          <span className="history-time">{item.date ? `${item.date} · ` : ''}{item.timestamp}</span>
-                        </div>
-                        <div className="history-card-body">{item.text}</div>
-                        <div className="history-card-footer">
-                          <button className="btn-card-action" onClick={() => copyToClipboard(item.text)}>Copiar</button>
-                          <button className="btn-card-action btn-paste-action" onClick={() => pasteHistoryItem(item.text)}>Colar</button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
+                  </div>
+                )}
+
+                <section className="group">
+                  <span className="field-label" id="lbl-provider">Provedor</span>
+                  <div className="segmented" role="radiogroup" aria-labelledby="lbl-provider">
+                    {PROVIDERS.map((p) => (
+                      <button
+                        key={p.id}
+                        role="radio"
+                        aria-checked={settings.provider === p.id}
+                        className={`segment ${settings.provider === p.id ? 'on' : ''}`}
+                        onClick={() => settings.setProvider(p.id)}
+                      >
+                        <span className="segment-name">{p.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <span className="field-help model-line">Modelo: <span>{activeProvider.model}</span></span>
+                </section>
+
+                <section className="group">
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="api-key">Chave {activeProvider.label}</label>
+                    <span className={`key-state ${hasKey ? 'ok' : ''}`}>{hasKey ? 'Salva' : 'Vazia'}</span>
+                  </div>
+                  <div className="input-wrap">
+                    <input
+                      id="api-key"
+                      type={showKey ? 'text' : 'password'}
+                      className="field-input"
+                      placeholder={activeProvider.placeholder}
+                      value={providerKey}
+                      onChange={(e) => setProviderKey(e.target.value.trim())}
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                    <button
+                      className="icon-btn input-addon"
+                      onClick={() => setShowKey((v) => !v)}
+                      aria-label={showKey ? 'Esconder chave' : 'Mostrar chave'}
+                      title={showKey ? 'Esconder chave' : 'Mostrar chave'}
+                    >
+                      {showKey ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
+                    </button>
+                  </div>
+                </section>
+
+                <section className="group">
+                  <span className="field-label" id="lbl-mode">Modo</span>
+                  <div className="chip-row" role="radiogroup" aria-labelledby="lbl-mode">
+                    {MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        role="radio"
+                        aria-checked={settings.mode === m.id}
+                        className={`chip ${settings.mode === m.id ? 'on' : ''}`}
+                        onClick={() => settings.setMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="group">
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="vocabulary">Vocabulário</label>
+                    <span className="field-meta">
+                      {vocabularyCount ? `${vocabularyCount} termo${vocabularyCount === 1 ? '' : 's'}` : 'opcional'}
+                    </span>
+                  </div>
+                  <textarea
+                    id="vocabulary"
+                    className="field-input field-textarea"
+                    rows={2}
+                    placeholder="Só nomes e siglas seus. Ex.: nome do cliente, CNPJ"
+                    value={settings.vocabularyText}
+                    onChange={(e) => settings.setVocabularyText(e.target.value)}
+                    spellCheck={false}
+                  />
+                  <span className="field-help">Termos de tecnologia (Claude, Supabase, deploy…) já vêm prontos.</span>
+                </section>
+
+                <dl className="shortcuts">
+                  <div><dt><Keys keys="Ctrl+Alt+D" /></dt><dd>Gravar / parar</dd></div>
+                  <div><dt><kbd>Esc</kbd></dt><dd>Descartar gravação</dd></div>
+                  <div><dt><Keys keys="Ctrl+Alt+P" /></dt><dd>Abrir / fechar painel</dd></div>
+                </dl>
+
+                <p className="autosave"><CheckIcon size={12} /> Tudo é salvo na hora</p>
               </div>
             )}
 
-            {/* Tab: Temas */}
-            {activeTab === 'styles' && (
-              <div className="tab-panel styles-panel">
-                <label className="form-label">Escolha um Tema Visual</label>
-                <div className="theme-grid">
-                  <button className={`theme-card ${settings.theme === 'neon-purple' ? 'selected' : ''}`} onClick={() => settings.applyTheme('neon-purple')}>
-                    <div className="theme-preview purple-gradient"></div>
-                    <span>Neon Violet</span>
-                  </button>
-                  <button className={`theme-card ${settings.theme === 'cyber-green' ? 'selected' : ''}`} onClick={() => settings.applyTheme('cyber-green')}>
-                    <div className="theme-preview green-gradient"></div>
-                    <span>Emerald Cyber</span>
-                  </button>
-                  <button className={`theme-card ${settings.theme === 'ocean-blue' ? 'selected' : ''}`} onClick={() => settings.applyTheme('ocean-blue')}>
-                    <div className="theme-preview blue-gradient"></div>
-                    <span>Ocean Blue</span>
-                  </button>
-                  <button className={`theme-card ${settings.theme === 'monochrome' ? 'selected' : ''}`} onClick={() => settings.applyTheme('monochrome')}>
-                    <div className="theme-preview mono-gradient"></div>
-                    <span>Monochrome</span>
-                  </button>
+            {activeTab === 'history' && (
+              <HistoryPane
+                items={historyItems}
+                modeLabel={modeLabel}
+                onCopy={copyToClipboard}
+                onPaste={pasteHistoryItem}
+                onClear={handleClearHistory}
+              />
+            )}
+
+            {activeTab === 'theme' && (
+              <div className="pane">
+                <span className="field-label" id="lbl-theme">Cor de destaque</span>
+                <div className="swatch-row" role="radiogroup" aria-labelledby="lbl-theme">
+                  {THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      role="radio"
+                      aria-checked={settings.theme === t.id}
+                      className={`swatch-item ${settings.theme === t.id ? 'on' : ''}`}
+                      onClick={() => settings.applyTheme(t.id)}
+                    >
+                      <span className={`swatch ${t.className}`} />
+                      {t.label}
+                    </button>
+                  ))}
                 </div>
+                <p className="field-help">Muda o botão de gravar, as abas e o que estiver selecionado.</p>
               </div>
             )}
           </div>
-        </div>
-      )}
 
-      {/* Toast com animação de entrada E saída */}
-      {showToast && (
-        <div className={`toast ${toastExiting ? 'toast-exit' : ''}`}>
-          {toastMessage}
+          {toast && (
+            <div
+              className={`toast ${toast.isError ? 'toast-error' : ''} ${toast.exiting ? 'toast-out' : ''}`}
+              role={toast.isError ? 'alert' : 'status'}
+            >
+              <span className="toast-msg">{toast.message}</span>
+              {toast.action && (
+                <button className="toast-action" onClick={toast.action.run}>{toast.action.label}</button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

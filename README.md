@@ -7,7 +7,7 @@
 
 DictaFlow é um aplicativo desktop de ditado por voz inteligente e minimalista. Ele ouve a sua fala, processa o áudio através de modelos avançados de Inteligência Artificial para corrigir imperfeições (gagueiras, erros de concordância, repetições) e **digita/injeta o resultado formatado diretamente no campo em que seu cursor estava ativo**.
 
-A barra de controle flutuante possui um design moderno, translúcido (**glassmorphic dark mode**) e discreto, expandindo-se apenas sob interação e permitindo total foco no seu fluxo de trabalho.
+O app não fica na tela: ele vive como atalho de teclado. Aperte `Ctrl + Alt + D` e um HUD translúcido (**glassmorphic dark mode**) aparece já gravando; quando o texto é colado, ele some sozinho. Nenhum ícone na barra de tarefas, nenhuma notificação, nenhum roubo de foco.
 
 ---
 
@@ -19,9 +19,18 @@ A barra de controle flutuante possui um design moderno, translúcido (**glassmor
   - **WhatsApp**: Mensagens em tom amigável e casual.
   - **Programação**: Transforma a fala em especificações estruturadas em Markdown (requisitos, comportamento esperado, critérios de aceite).
   - **Prompt IA**: Converte sua voz diretamente em instruções estruturadas otimizadas para LLMs.
+- **Ditado, não assistente**: O que você fala é sempre escrito, nunca respondido. Se você dita uma pergunta ou um pedido ("cria um site…"), sai a pergunta/o pedido revisado, não a resposta. Se a IA devolver as próprias instruções, o app troca de modelo ou entrega a transcrição crua.
+- **Vocabulário pronto**: Termos de tecnologia (Claude, Supabase, Vercel, deploy, commit…) já vêm configurados. O campo Vocabulário é só para nomes e siglas seus.
 - **Injeção Rápida de Texto**: Insere instantaneamente o texto gerado na janela ativa usando scripts ultra rápidos de simulação de área de transferência (VBScript).
 - **Histórico Local**: Veja os ditados recentes gerados, com botões rápidos para copiar ou injetar/colar novamente.
-- **Teclas de Atalho Globais**: Inicie ou finalize a gravação a qualquer momento usando `Ctrl + Win + Espaço` ou `Ctrl + Alt + D` (funciona em segundo plano).
+- **Invisível até ser chamado**: O app não tem janela permanente, não aparece na barra de tarefas, no Alt+Tab, na busca do Windows nem em notificações. Ele existe só como atalho de teclado — o HUD surge ao gravar e desaparece sozinho quando o texto é entregue.
+- **Nunca rouba o foco**: O HUD é uma janela não-focável. O cursor continua no campo onde você estava digitando, então a injeção do texto acerta o destino certo sem piscar janela.
+- **Teclas de Atalho Globais**:
+  | Atalho | Ação |
+  |---|---|
+  | `Ctrl + Alt + D` (ou `Ctrl + Win + Espaço`) | Mostra o HUD e começa a gravar; pressione de novo para finalizar |
+  | `Esc` (durante a gravação) | Descarta o áudio sem chamar a API — não gasta crédito |
+  | `Ctrl + Alt + P` | Abre/fecha o painel de configurações, histórico e tema |
 - **Design Premium**: Interface minimalista com 4 opções de temas visuais (Neon Violet, Emerald Cyber, Ocean Blue e Monochrome).
 - **Provedores de IA flexíveis**: Suporta integração direta com chaves de API do **Google Gemini (recomendado)**, **OpenAI** (Whisper + GPT) e **Groq** (Whisper + LLaMA).
 - **Instância Única**: Prevenção automática de múltiplas janelas abertas simultaneamente.
@@ -56,10 +65,16 @@ npm run dev
 npm run electron:dev
 ```
 
-### 4. Empacotar executável portable (.exe)
-Para gerar o executável portable autônomo na pasta `dist-electron`:
+### 4. Gerar o instalador (.exe)
+Gera `dist-electron/DictaFlow Setup <versão>.exe`. Instala uma vez (sem perguntas) e depois abre em ~1 s:
 ```bash
 npm run package
+```
+> Não use o alvo `portable`: ele descompacta ~260 MB na pasta Temp a cada abertura (~7 s de espera).
+
+### 5. Testes
+```bash
+npm run test:unit
 ```
 
 ---

@@ -16,3 +16,10 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+.agents
+.uploads
+
+# Perfis do Electron criados pelos testes E2E e backups locais
+tests/temp-user-data-dir-*/
+tests/results.json
+.backup-*/
