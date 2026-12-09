@@ -84,6 +84,8 @@ export default function useAudioRecorder() {
   const cancelledRef = useRef(false);
   const autoStopRef = useRef(null);
   const startedAtRef = useRef(0);
+  const audioCtxRef = useRef(null);
+  const analyserRef = useRef(null); // nível ao vivo para a onda da pílula
 
   const clearTimers = useCallback(() => {
     if (autoStopRef.current) { clearTimeout(autoStopRef.current); autoStopRef.current = null; }
@@ -93,6 +95,11 @@ export default function useAudioRecorder() {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+    }
+    analyserRef.current = null;
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
     }
   }, []);
 
@@ -129,6 +136,19 @@ export default function useAudioRecorder() {
 
       const stream = await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS);
       streamRef.current = stream;
+
+      // Só lê o microfone para desenhar a onda; nada vai para o alto-falante.
+      // Se falhar, a gravação segue igual (a onda fica parada).
+      try {
+        const ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+      } catch (e) {
+        console.warn('Onda ao vivo indisponível:', e);
+      }
 
       const mimeType = pickMimeType();
       const mediaRecorder = new MediaRecorder(stream, {
@@ -172,5 +192,5 @@ export default function useAudioRecorder() {
     }
   }, [clearTimers, releaseStream, stopRecording]);
 
-  return { isRecording, startedAtRef, startRecording, stopRecording, cancelRecording };
+  return { isRecording, startedAtRef, analyserRef, startRecording, stopRecording, cancelRecording };
 }

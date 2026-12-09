@@ -39,8 +39,13 @@
       "src/preload.js",
       "src/ai.js",
       "src/prompts.js",
+      "src/cleanup.js",
       "src/models.json",
+      "src/assets/logo_white.png",
       "package.json"
+    ],
+    "extraResources": [
+      { "from": "local", "to": "local", "filter": ["servidor.py", "requirements.txt"] }
     ],
     "directories": {
       "output": "dist-electron"

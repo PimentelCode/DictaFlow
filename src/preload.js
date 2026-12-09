@@ -8,19 +8,18 @@ function on(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('api', {
-  // Eventos vindos dos atalhos globais
+  // Eventos vindos do processo principal
   onToggleRecord: (callback) => on('toggle-record', callback),
-  onTogglePanel: (callback) => on('toggle-panel', callback),
   onCancelRecord: (callback) => on('cancel-record', callback),
+  onNavigate: (callback) => on('navigate', callback),
 
   // Ações
   pasteText: (text) => ipcRenderer.send('paste-text', text),
   callAiApi: (params) => ipcRenderer.invoke('call-ai-api', params),
+  warmLocal: () => ipcRenderer.send('warm-local'),
+  openHub: (section) => ipcRenderer.send('open-hub', section),
 
-  // Janela
-  hideWindow: () => ipcRenderer.send('hide-window'),
-  setFocusable: (focusable) => ipcRenderer.send('set-focusable', focusable),
+  // Janela da pílula
   setRecordingState: (isRecording) => ipcRenderer.send('recording-state', isRecording),
-  setIgnoreMouseEvents: (ignore, options) => ipcRenderer.send('set-ignore-mouse-events', ignore, options),
-  resizeWindow: (width, height) => ipcRenderer.send('resize-window', width, height)
+  setIgnoreMouseEvents: (ignore, options) => ipcRenderer.send('set-ignore-mouse-events', ignore, options)
 });

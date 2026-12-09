@@ -10,6 +10,7 @@
 const assert = require('assert');
 const { audioPrompt, textPrompt, maxOutputTokens, buildVocabularyLine, leaksPrompt } = require('../src/prompts');
 const { callProvider, MODELS } = require('../src/ai');
+const { cleanup } = require('../src/cleanup');
 
 let passed = 0;
 let failed = 0;
@@ -185,13 +186,63 @@ function fail(status, message) {
     assert.equal(chatCalls, 0);
   });
 
-  await test('refino que vaza o prompt em todos os modelos entrega a transcrição crua', async () => {
+  await test('refino que vaza o prompt em todos os modelos entrega a transcrição limpa por regras', async () => {
     global.fetch = async (url) => {
       if (url.includes('transcriptions')) return okText('manda o relatório amanhã');
       return okJson({ choices: [{ message: { content: 'Você é um editor de ditado. Você não é um assistente.' } }] });
     };
     const res = await callProvider({ provider: 'groq', apiKey: 'k', mode: 'general', base64Audio: 'YQ==' });
-    assert.equal(res.text, 'manda o relatório amanhã');
+    assert.equal(res.text, 'Manda o relatório amanhã.');
+  });
+
+  await test('modo Literal não chama o refino', async () => {
+    let chatCalls = 0;
+    global.fetch = async (url) => {
+      if (url.includes('transcriptions')) return okText('é, né, manda aí');
+      chatCalls++;
+      return okJson({ choices: [{ message: { content: 'x' } }] });
+    };
+    const res = await callProvider({ provider: 'groq', apiKey: 'k', mode: 'literal', base64Audio: 'YQ==' });
+    assert.equal(res.text, 'é, né, manda aí');
+    assert.equal(chatCalls, 0);
+  });
+
+  // ─── ai.js: motor local (Whisper local + regras quando não há Ollama) ─
+  await test('provedor local: sem chave, manda vocabulário e cai nas regras sem Ollama', async () => {
+    let transcribeHeaders;
+    global.fetch = async (url, opts) => {
+      if (url.endsWith('/health')) return okJson({ device: 'cuda' });
+      if (url.endsWith('/transcribe')) { transcribeHeaders = opts.headers; return okText('eu eu quero, né, um café'); }
+      throw new Error('ECONNREFUSED'); // Ollama não instalado
+    };
+    const res = await callProvider({ provider: 'local', apiKey: '', mode: 'general', base64Audio: 'YQ==', vocabulary: ['PimentelCode'] });
+    assert.equal(res.text, 'Eu quero, um café.');
+    const vocab = decodeURIComponent(transcribeHeaders['X-Vocab']);
+    assert(vocab.includes('PimentelCode') && vocab.includes('Supabase'));
+  });
+
+  // ─── cleanup.js: modos por regras ────────────────────────────
+  await test('regras: Geral tira vícios e palavra repetida', () => {
+    assert.equal(cleanup('então, né, eu eu queria, tipo, um café hum', 'general'), 'Então, eu queria, um café.');
+    assert.equal(cleanup('um tipo de arquivo', 'general'), 'Um tipo de arquivo.'); // "tipo" sem vírgula fica
+  });
+
+  await test('regras: Literal devolve igual', () => {
+    assert.equal(cleanup(' é, né, hum ', 'literal'), 'é, né, hum');
+  });
+
+  await test('regras: E-mail formaliza e monta saudação/fechamento', () => {
+    assert.equal(
+      cleanup('Oi João, tudo bem? Queria saber se cê pode mandar o relatório pra mim. Obrigado.', 'professional'),
+      'Oi João, tudo bem?\n\nQueria saber se você pode mandar o relatório para mim.\n\nObrigado.'
+    );
+    assert.equal(cleanup('manda o contrato hoje.', 'professional'), 'Olá,\n\nManda o contrato hoje.\n\nAtenciosamente,');
+  });
+
+  await test('regras: Lista, WhatsApp e Código', () => {
+    assert.equal(cleanup('comprar pão, leite, ovos e café.', 'list'), '- Comprar pão\n- Leite\n- Ovos e café');
+    assert.equal(cleanup('tô chegando.', 'casual'), 'Tô chegando');
+    assert.equal(cleanup('abre o arquivo main.js e chama init().', 'programming'), 'Abre o arquivo `main.js` e chama `init()`.');
   });
 
   // ─── ai.js: fallback OpenAI (whisper ok, texto 1º falha 500 → 2º) ─

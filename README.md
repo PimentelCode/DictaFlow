@@ -7,13 +7,16 @@
 
 DictaFlow é um aplicativo desktop de ditado por voz inteligente e minimalista. Ele ouve a sua fala, processa o áudio através de modelos avançados de Inteligência Artificial para corrigir imperfeições (gagueiras, erros de concordância, repetições) e **digita/injeta o resultado formatado diretamente no campo em que seu cursor estava ativo**.
 
-O app não fica na tela: ele vive como atalho de teclado. Aperte `Ctrl + Alt + D` e um HUD translúcido (**glassmorphic dark mode**) aparece já gravando; quando o texto é colado, ele some sozinho. Nenhum ícone na barra de tarefas, nenhuma notificação, nenhum roubo de foco.
+Uma barrinha preta discreta fica no rodapé da tela. Aperte `Ctrl + Alt + D` (ou clique nela), fale e aperte de novo: a onda acompanha sua voz e o texto aparece onde está o cursor. A janela principal, em papel creme, guarda o histórico, o dicionário, os modos e as configurações.
 
 ---
 
 ## ✨ Funcionalidades principais
 
+- **Motor Local grátis (padrão)**: Whisper `large-v3-turbo` roda no seu PC (GPU NVIDIA ou CPU), sem chave, sem internet e sem custo. Medido: 97,6% de acerto em pt-BR, ~0,5 s por frase numa RTX 5050. O app sobe o motor sozinho ao abrir e fecha ao sair. Sem Ollama, os modos usam regras (`src/cleanup.js`); com [Ollama](https://ollama.com) + `ollama pull qwen2.5:7b`, passam a usar IA local automaticamente.
 - **Modos de Transcrição Inteligente**:
+  - **Literal**: Exatamente o que o Whisper ouviu, sem IA (o mais rápido).
+  - **Lista**: Cada ideia vira um tópico `- `.
   - **Geral**: Correção inteligente de vícios de linguagem mantendo o texto natural.
   - **E-mail**: Formatação corporativa e elegante ideal para mensagens formais.
   - **WhatsApp**: Mensagens em tom amigável e casual.
@@ -22,17 +25,17 @@ O app não fica na tela: ele vive como atalho de teclado. Aperte `Ctrl + Alt + D
 - **Ditado, não assistente**: O que você fala é sempre escrito, nunca respondido. Se você dita uma pergunta ou um pedido ("cria um site…"), sai a pergunta/o pedido revisado, não a resposta. Se a IA devolver as próprias instruções, o app troca de modelo ou entrega a transcrição crua.
 - **Vocabulário pronto**: Termos de tecnologia (Claude, Supabase, Vercel, deploy, commit…) já vêm configurados. O campo Vocabulário é só para nomes e siglas seus.
 - **Injeção Rápida de Texto**: Insere instantaneamente o texto gerado na janela ativa usando scripts ultra rápidos de simulação de área de transferência (VBScript).
-- **Histórico Local**: Veja os ditados recentes gerados, com botões rápidos para copiar ou injetar/colar novamente.
-- **Invisível até ser chamado**: O app não tem janela permanente, não aparece na barra de tarefas, no Alt+Tab, na busca do Windows nem em notificações. Ele existe só como atalho de teclado — o HUD surge ao gravar e desaparece sozinho quando o texto é entregue.
-- **Nunca rouba o foco**: O HUD é uma janela não-focável. O cursor continua no campo onde você estava digitando, então a injeção do texto acerta o destino certo sem piscar janela.
+- **Histórico Local**: Ditados agrupados por dia (Hoje, Ontem…), com busca e botão de copiar, mais o total de palavras e ditados.
+- **Barrinha flutuante**: Pílula preta mínima acima da barra de tarefas. Passe o mouse para ver o atalho; durante a gravação ela mostra a onda da sua voz ao vivo, o botão de descartar e o de parar. Botão direito nela abre a janela principal.
+- **Nunca rouba o foco**: A barrinha é uma janela não-focável. O cursor continua no campo onde você estava digitando, então o texto cai no lugar certo.
+- **Janela principal**: Menu lateral com Início, Dicionário, Modos e Configurações. Fechar só esconde: o app continua no ícone da bandeja (botão direito > Sair para fechar de vez).
 - **Teclas de Atalho Globais**:
   | Atalho | Ação |
   |---|---|
-  | `Ctrl + Alt + D` (ou `Ctrl + Win + Espaço`) | Mostra o HUD e começa a gravar; pressione de novo para finalizar |
-  | `Esc` (durante a gravação) | Descarta o áudio sem chamar a API — não gasta crédito |
-  | `Ctrl + Alt + P` | Abre/fecha o painel de configurações, histórico e tema |
-- **Design Premium**: Interface minimalista com 4 opções de temas visuais (Neon Violet, Emerald Cyber, Ocean Blue e Monochrome).
-- **Provedores de IA flexíveis**: Suporta integração direta com chaves de API do **Google Gemini (recomendado)**, **OpenAI** (Whisper + GPT) e **Groq** (Whisper + LLaMA).
+  | `Ctrl + Alt + D` (ou `Ctrl + Win + Espaço`) | Começa a gravar; pressione de novo para finalizar |
+  | `Esc` (durante a gravação) | Descarta o áudio sem transcrever |
+  | `Ctrl + Alt + P` | Abre/fecha a janela principal |
+- **Provedores de IA flexíveis**: **Local (grátis, padrão)**, ou chaves de API do **Google Gemini**, **OpenAI** (Whisper + GPT) e **Groq** (Whisper + LLaMA).
 - **Instância Única**: Prevenção automática de múltiplas janelas abertas simultaneamente.
 
 ---
@@ -43,7 +46,8 @@ Se você quiser rodar o projeto localmente em modo de desenvolvimento ou empacot
 
 ### Pré-requisitos
 - [Node.js](https://nodejs.org/) instalado.
-- Chave de API de algum provedor suportado (Gemini, OpenAI ou Groq).
+- Motor Local: Python 3.10+ e ffmpeg no PATH, depois `pip install -r local/requirements.txt` (baixa ~1,5 GB; o modelo, ~1,6 GB, vem no 1º uso). Log do motor: `%TEMP%\dictaflow-local.log`.
+- Ou chave de API de algum provedor pago (Gemini, OpenAI ou Groq).
 
 ### 1. Clonar o repositório
 ```bash

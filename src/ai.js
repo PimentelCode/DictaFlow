@@ -9,17 +9,27 @@
  * - `vocabulary` (opcional) é repassado ao prompt (ver src/prompts.js).
  */
 
-const { audioPrompt, textPrompt, maxOutputTokens, wrapTranscript, stripTags, leaksPrompt } = require('./prompts');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { audioPrompt, textPrompt, maxOutputTokens, wrapTranscript, stripTags, leaksPrompt, vocabularyTerms } = require('./prompts');
+const { cleanup } = require('./cleanup');
 
 const TEMPERATURE = 0.1;
 const TOP_P = 0.9;
 
 // Listas ordenadas de fallback. IDs são "melhor esforço": atualizáveis sem mexer
 // na lógica de chamada. Gemini cobre contas sem acesso ao modelo principal.
-// Fonte única em models.json: o painel IA (DictaApp.jsx) lê o mesmo arquivo.
+// Fonte única em models.json: a tela de Configurações (src/catalog.js) lê o mesmo arquivo.
 const MODELS = require('./models.json');
 
 const ENDPOINTS = {
+  // Motor local: Whisper em local/servidor.py; texto pelo Ollama (API compatível com OpenAI), se instalado.
+  local: {
+    whisper: 'http://127.0.0.1:8765',
+    text: 'http://127.0.0.1:11434/v1/chat/completions'
+  },
   gemini: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
   openai: {
     whisper: 'https://api.openai.com/v1/audio/transcriptions',
@@ -137,9 +147,25 @@ async function refineText({ endpoint, apiKey, model, mode, rawText, vocabulary, 
 }
 
 /**
+ * Refino do texto cru. Modo Literal não passa por IA. Se o refino falhar em todos
+ * os modelos (ou não houver modelo, como no motor local sem Ollama), aplica os
+ * modos por regras (src/cleanup.js): o ditado não se perde e ainda sai formatado.
+ */
+async function refineOrClean({ textModels, endpoint, apiKey, mode, rawText, vocabulary, label }) {
+  if (mode === 'literal') return { text: rawText, model: 'whisper' };
+  try {
+    return await withFallback(textModels, `${label} texto`, (model) =>
+      refineText({ endpoint, apiKey, model, mode, rawText, vocabulary, label })
+    );
+  } catch (err) {
+    console.error(`Refino ${label} falhou, usando regras:`, err.message);
+    return { text: cleanup(rawText, mode), model: 'regras' };
+  }
+}
+
+/**
  * Whisper → refino. Whisper vazio vira erro (sem fala não há o que refinar: era
- * assim que o prompt sozinho chegava ao modelo e voltava reescrito). Se o refino
- * falhar em todos os modelos, entrega a transcrição crua: o ditado não se perde.
+ * assim que o prompt sozinho chegava ao modelo e voltava reescrito).
  */
 async function transcribeAndRefine({ whisperModels, textModels, endpoints, apiKey, mode, base64Audio, audioType, vocabulary, label }) {
   const buffer = Buffer.from(base64Audio, 'base64');
@@ -149,14 +175,72 @@ async function transcribeAndRefine({ whisperModels, textModels, endpoints, apiKe
   );
   if (!rawText) throw new Error('Nenhuma fala reconhecida.');
 
+  return refineOrClean({ textModels, endpoint: endpoints.text, apiKey, mode, rawText, vocabulary, label });
+}
+
+// ─── Motor local (grátis, offline) ─────────────────────────────
+const LOCAL_BOOT_MS = 120000; // 1ª carga do modelo na GPU leva ~10 s; folga para PC lento
+let localProc = null;
+let localStarting = null;
+
+async function localUp() {
   try {
-    return await withFallback(textModels, `${label} texto`, (model) =>
-      refineText({ endpoint: endpoints.text, apiKey, model, mode, rawText, vocabulary, label })
-    );
-  } catch (err) {
-    console.error(`Refino ${label} falhou, entregando transcrição crua:`, err.message);
-    return { text: rawText, model: 'whisper' };
+    return (await fetch(`${ENDPOINTS.local.whisper}/health`)).ok;
+  } catch {
+    return false;
   }
+}
+
+/** Sobe local/servidor.py se não estiver no ar e espera o modelo carregar. Chamadas simultâneas esperam a mesma subida. */
+function ensureLocalServer() {
+  localStarting ??= (async () => {
+    if (await localUp()) return;
+    let spawnError = null;
+    if (!localProc || localProc.exitCode !== null) {
+      // Empacotado, o script vai em resources/local (extraResources); em dev, na raiz do projeto.
+      const base = __dirname.includes('app.asar') ? process.resourcesPath : path.join(__dirname, '..');
+      const logFd = fs.openSync(path.join(os.tmpdir(), 'dictaflow-local.log'), 'a');
+      localProc = spawn(process.platform === 'win32' ? 'pythonw' : 'python3', [path.join(base, 'local', 'servidor.py')], {
+        windowsHide: true,
+        stdio: ['ignore', logFd, logFd],
+        env: { ...process.env, DICTAFLOW_MODEL: MODELS.local.whisper[0] }
+      });
+      localProc.on('error', (err) => { spawnError = err; });
+    }
+    for (const deadline = Date.now() + LOCAL_BOOT_MS; Date.now() < deadline;) {
+      if (await localUp()) return;
+      if (spawnError || localProc.exitCode !== null) {
+        throw new Error('Motor local não abriu. Instale com: pip install -r local/requirements.txt (log em %TEMP%\\dictaflow-local.log)');
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error('Motor local ainda carregando. Tente de novo em instantes.');
+  })().finally(() => { localStarting = null; });
+  return localStarting;
+}
+
+function stopLocalServer() {
+  if (localProc && localProc.exitCode === null) localProc.kill();
+}
+
+async function callLocal({ mode, base64Audio, audioType, vocabulary }) {
+  await ensureLocalServer();
+  const res = await fetch(`${ENDPOINTS.local.whisper}/transcribe`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': audioType || 'audio/webm',
+      'X-Vocab': encodeURIComponent(vocabularyTerms(vocabulary).join(', '))
+    },
+    body: Buffer.from(base64Audio, 'base64')
+  });
+  if (!res.ok) throw new Error(`Motor local: ${(await res.text()) || `HTTP ${res.status}`}`);
+  const rawText = (await res.text()).trim();
+  if (!rawText) throw new Error('Nenhuma fala reconhecida.');
+
+  return refineOrClean({
+    textModels: MODELS.local.text, endpoint: ENDPOINTS.local.text, apiKey: 'ollama',
+    mode, rawText, vocabulary, label: 'Ollama'
+  });
 }
 
 async function callOpenAi({ apiKey, mode, base64Audio, audioType, vocabulary }) {
@@ -179,6 +263,7 @@ async function callGroq({ apiKey, mode, base64Audio, audioType, vocabulary }) {
  *  (o handler do main decide o envelope de resposta). */
 async function callProvider({ provider, apiKey, mode, base64Audio, audioType, vocabulary }) {
   switch (provider) {
+    case 'local': return callLocal({ mode, base64Audio, audioType, vocabulary });
     case 'gemini': return callGemini({ apiKey, mode, base64Audio, audioType, vocabulary });
     case 'openai': return callOpenAi({ apiKey, mode, base64Audio, audioType, vocabulary });
     case 'groq': return callGroq({ apiKey, mode, base64Audio, audioType, vocabulary });
@@ -186,4 +271,4 @@ async function callProvider({ provider, apiKey, mode, base64Audio, audioType, vo
   }
 }
 
-module.exports = { callProvider, MODELS, TEMPERATURE };
+module.exports = { callProvider, ensureLocalServer, stopLocalServer, MODELS, TEMPERATURE };

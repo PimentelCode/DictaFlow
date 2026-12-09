@@ -46,6 +46,8 @@ const FIDELITY = [
 const TAIL = `${FIDELITY} Responda só com o texto final, sem aspas, sem rótulos e sem repetir estas instruções.`;
 
 const MODE_RULES = {
+  literal: 'Formato: transcrição fiel, palavra por palavra. Só pontue; não reescreva, não resuma e não mude o estilo.',
+  list: 'Formato: lista em tópicos, um item por ideia, cada linha começando com "- ". Sem introdução e sem conclusão.',
   general: 'Formato: texto fiel à fala. Corrija concordância, tire repetições e começos falsos; quando a pessoa se corrige ("não, quer dizer…"), fique só com a versão final. Não resuma.',
   professional: 'Formato: e-mail profissional. Saudação curta (nome do destinatário só se for dito), corpo em parágrafos curtos e tom cordial, fechamento "Atenciosamente,". Sem assunto e sem assinatura, a menos que sejam ditados.',
   casual: 'Formato: mensagem de WhatsApp. Tom natural e próximo, frases e parágrafos curtos. Sem saudação ou despedida formal, sem Markdown e sem emoji que não foi dito.',
@@ -65,6 +67,8 @@ const BASE_VOCABULARY = [
 ];
 
 const MAX_OUTPUT_TOKENS = {
+  literal: 700,
+  list: 600,
   general: 700,
   professional: 900,
   casual: 500,
@@ -83,19 +87,22 @@ function ruleFor(mode) {
  * inchar o prompt) + BASE_VOCABULARY, sem repetir. "Quando forem ditos" impede
  * o modelo de enfiar o termo num texto que não fala dele.
  */
-function buildVocabularyLine(vocabulary) {
+function vocabularyTerms(vocabulary) {
   const userTerms = (Array.isArray(vocabulary) ? vocabulary : [])
     .filter((t) => t != null && String(t).trim() !== '')
     .map((t) => String(t).trim())
     .slice(0, MAX_VOCAB_TERMS);
   const seen = new Set();
-  const terms = [...userTerms, ...BASE_VOCABULARY].filter((t) => {
+  return [...userTerms, ...BASE_VOCABULARY].filter((t) => {
     const key = t.toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  return `Vocabulário do usuário (quando forem ditos, escreva exatamente assim): ${terms.join(', ')}.`;
+}
+
+function buildVocabularyLine(vocabulary) {
+  return `Vocabulário do usuário (quando forem ditos, escreva exatamente assim): ${vocabularyTerms(vocabulary).join(', ')}.`;
 }
 
 // Trechos que só existem nas instruções. Se aparecem na saída (e não estavam na
@@ -141,6 +148,6 @@ function maxOutputTokens(mode) {
 }
 
 module.exports = {
-  audioPrompt, textPrompt, maxOutputTokens, MODE_RULES, buildVocabularyLine,
+  audioPrompt, textPrompt, maxOutputTokens, MODE_RULES, buildVocabularyLine, vocabularyTerms,
   wrapTranscript, stripTags, leaksPrompt
 };
