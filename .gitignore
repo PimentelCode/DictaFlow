@@ -23,3 +23,21 @@ Thumbs.db
 tests/temp-user-data-dir-*/
 tests/results.json
 .backup-*/
+
+# Ferramentas locais e testes E2E antigos (seletores da interface anterior)
+.claude/
+.vercel/
+uiux-designer/
+tests/runner.js
+tests/test-cases.js
+tests/test-harness.js
+
+# Site: só o código-fonte vai para o Git
+website/node_modules/
+website/dist/
+
+# Python do motor local
+__pycache__/
+
+# Capturas de revisão de design
+.impeccable/

@@ -1,7 +1,14 @@
 {
   "name": "dictaflow",
-  "version": "1.0.0",
-  "description": "Intelligent voice dictation desktop app",
+  "version": "2.0.0",
+  "description": "Ditado por voz grátis e de código aberto para Windows, com Whisper rodando no seu computador",
+  "author": "PimentelCode",
+  "license": "MIT",
+  "homepage": "https://dictaflow-v2.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PimentelCode/DictaFlow.git"
+  },
   "main": "src/main.js",
   "type": "commonjs",
   "scripts": {
@@ -45,10 +52,20 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "local", "to": "local", "filter": ["servidor.py", "requirements.txt"] }
+      {
+        "from": "local",
+        "to": "local",
+        "filter": [
+          "servidor.py",
+          "requirements.txt"
+        ]
+      }
     ],
     "directories": {
       "output": "dist-electron"
+    },
+    "nsis": {
+      "artifactName": "DictaFlow-Setup.${ext}"
     }
   }
 }

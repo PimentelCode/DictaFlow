@@ -210,7 +210,7 @@ function ensureLocalServer() {
     for (const deadline = Date.now() + LOCAL_BOOT_MS; Date.now() < deadline;) {
       if (await localUp()) return;
       if (spawnError || localProc.exitCode !== null) {
-        throw new Error('Motor local não abriu. Instale com: pip install -r local/requirements.txt (log em %TEMP%\\dictaflow-local.log)');
+        throw new Error('Motor local não abriu. Instale Python e ffmpeg e rode: pip install faster-whisper (passo a passo no README; log em %TEMP%\\dictaflow-local.log)');
       }
       await new Promise((r) => setTimeout(r, 500));
     }

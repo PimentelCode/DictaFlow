@@ -1,5 +1,0 @@
-VozAI - DictaFlow
-
-Aplicativo desktop de ditado por voz com IA (Electron + React). Ouve a fala, corrige
-com IA (Gemini/OpenAI/Groq) e injeta o texto formatado onde o cursor estiver.
-Modos: geral, e-mail, WhatsApp, programação, prompt IA.

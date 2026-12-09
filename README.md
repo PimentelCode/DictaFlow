@@ -1,99 +1,159 @@
 <p align="center">
-  <img src="src/assets/banner.jpg" alt="DictaFlow Banner" width="100%">
+  <img src="docs/images/banner.png" alt="DictaFlow: fale e o texto aparece no cursor" width="100%">
 </p>
 
-# 🎙️ DictaFlow
+<p align="center">
+  <a href="https://github.com/PimentelCode/DictaFlow/releases/latest"><img src="https://img.shields.io/github/v/release/PimentelCode/DictaFlow?label=baixar&color=1a1a1a" alt="Última versão"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1a1a1a" alt="Windows 10 e 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-1a1a1a" alt="Licença MIT"></a>
+  <a href="https://dictaflow-v2.vercel.app"><img src="https://img.shields.io/badge/site-dictaflow-1a1a1a" alt="Site"></a>
+</p>
 
+# DictaFlow
 
-DictaFlow é um aplicativo desktop de ditado por voz inteligente e minimalista. Ele ouve a sua fala, processa o áudio através de modelos avançados de Inteligência Artificial para corrigir imperfeições (gagueiras, erros de concordância, repetições) e **digita/injeta o resultado formatado diretamente no campo em que seu cursor estava ativo**.
+Ditado por voz para o Windows, grátis e de código aberto. Clique em qualquer campo de texto, aperte `Ctrl + Alt + D`, fale e aperte de novo: o texto aparece onde está o cursor, já sem "né", "tipo" e repetições.
 
-Uma barrinha preta discreta fica no rodapé da tela. Aperte `Ctrl + Alt + D` (ou clique nela), fale e aperte de novo: a onda acompanha sua voz e o texto aparece onde está o cursor. A janela principal, em papel creme, guarda o histórico, o dicionário, os modos e as configurações.
-
----
-
-## ✨ Funcionalidades principais
-
-- **Motor Local grátis (padrão)**: Whisper `large-v3-turbo` roda no seu PC (GPU NVIDIA ou CPU), sem chave, sem internet e sem custo. Medido: 97,6% de acerto em pt-BR, ~0,5 s por frase numa RTX 5050. O app sobe o motor sozinho ao abrir e fecha ao sair. Sem Ollama, os modos usam regras (`src/cleanup.js`); com [Ollama](https://ollama.com) + `ollama pull qwen2.5:7b`, passam a usar IA local automaticamente.
-- **Modos de Transcrição Inteligente**:
-  - **Literal**: Exatamente o que o Whisper ouviu, sem IA (o mais rápido).
-  - **Lista**: Cada ideia vira um tópico `- `.
-  - **Geral**: Correção inteligente de vícios de linguagem mantendo o texto natural.
-  - **E-mail**: Formatação corporativa e elegante ideal para mensagens formais.
-  - **WhatsApp**: Mensagens em tom amigável e casual.
-  - **Programação**: Transforma a fala em especificações estruturadas em Markdown (requisitos, comportamento esperado, critérios de aceite).
-  - **Prompt IA**: Converte sua voz diretamente em instruções estruturadas otimizadas para LLMs.
-- **Ditado, não assistente**: O que você fala é sempre escrito, nunca respondido. Se você dita uma pergunta ou um pedido ("cria um site…"), sai a pergunta/o pedido revisado, não a resposta. Se a IA devolver as próprias instruções, o app troca de modelo ou entrega a transcrição crua.
-- **Vocabulário pronto**: Termos de tecnologia (Claude, Supabase, Vercel, deploy, commit…) já vêm configurados. O campo Vocabulário é só para nomes e siglas seus.
-- **Injeção Rápida de Texto**: Insere instantaneamente o texto gerado na janela ativa usando scripts ultra rápidos de simulação de área de transferência (VBScript).
-- **Histórico Local**: Ditados agrupados por dia (Hoje, Ontem…), com busca e botão de copiar, mais o total de palavras e ditados.
-- **Barrinha flutuante**: Pílula preta mínima acima da barra de tarefas. Passe o mouse para ver o atalho; durante a gravação ela mostra a onda da sua voz ao vivo, o botão de descartar e o de parar. Botão direito nela abre a janela principal.
-- **Nunca rouba o foco**: A barrinha é uma janela não-focável. O cursor continua no campo onde você estava digitando, então o texto cai no lugar certo.
-- **Janela principal**: Menu lateral com Início, Dicionário, Modos e Configurações. Fechar só esconde: o app continua no ícone da bandeja (botão direito > Sair para fechar de vez).
-- **Teclas de Atalho Globais**:
-  | Atalho | Ação |
-  |---|---|
-  | `Ctrl + Alt + D` (ou `Ctrl + Win + Espaço`) | Começa a gravar; pressione de novo para finalizar |
-  | `Esc` (durante a gravação) | Descarta o áudio sem transcrever |
-  | `Ctrl + Alt + P` | Abre/fecha a janela principal |
-- **Provedores de IA flexíveis**: **Local (grátis, padrão)**, ou chaves de API do **Google Gemini**, **OpenAI** (Whisper + GPT) e **Groq** (Whisper + LLaMA).
-- **Instância Única**: Prevenção automática de múltiplas janelas abertas simultaneamente.
+A transcrição roda **no seu computador** com o Whisper `large-v3-turbo`. Não precisa de chave de API, não tem mensalidade e o áudio não sai da sua máquina. Num teste com voz sintética em português, acertou **97,6%** das palavras, em cerca de meio segundo por frase numa placa NVIDIA.
 
 ---
 
-## 🚀 Como Executar o Projeto
+## Como é
 
-Se você quiser rodar o projeto localmente em modo de desenvolvimento ou empacotar o executável, siga os passos abaixo.
+Uma barrinha preta fica no rodapé da tela. Passe o mouse para ver o atalho; enquanto você fala, ela mostra a onda da sua voz ao vivo.
 
-### Pré-requisitos
-- [Node.js](https://nodejs.org/) instalado.
-- Motor Local: Python 3.10+ e ffmpeg no PATH, depois `pip install -r local/requirements.txt` (baixa ~1,5 GB; o modelo, ~1,6 GB, vem no 1º uso). Log do motor: `%TEMP%\dictaflow-local.log`.
-- Ou chave de API de algum provedor pago (Gemini, OpenAI ou Groq).
+<p align="center">
+  <img src="docs/images/pilula-hover.png" alt="Barrinha com o atalho" width="45%">
+  <img src="docs/images/pilula-gravando.png" alt="Barrinha gravando, com a onda da voz" width="45%">
+</p>
 
-### 1. Clonar o repositório
+A janela principal guarda tudo o que você ditou e as configurações.
+
+| Início | Modos |
+|---|---|
+| ![Início com totais e histórico](docs/images/hub-inicio.png) | ![Os sete modos](docs/images/hub-modos.png) |
+| **Dicionário** | **Configurações** |
+| ![Dicionário de termos](docs/images/hub-dicionario.png) | ![Configurações e atalhos](docs/images/hub-configuracoes.png) |
+
+## O que ele faz
+
+- **Cola no cursor.** O texto vai direto para o campo onde você estava, em qualquer programa. A barrinha nunca rouba o foco.
+- **Sete modos.** Escolha como o texto sai (veja a tabela abaixo).
+- **Dicionário.** Ensine nomes, siglas e palavras suas. Termos de tecnologia (Claude, Supabase, deploy, commit…) já vêm prontos.
+- **Histórico por dia**, com busca e botão de copiar, mais o total de palavras ditadas.
+- **Descartar sem custo.** `Esc` durante a gravação joga o áudio fora.
+- **Silêncio não vira texto.** Se não houver voz, nada é transcrito.
+- **Fica na bandeja.** Fechar a janela só esconde; a barrinha continua disponível.
+
+### Modos
+
+| Modo | O que sai |
+|---|---|
+| Literal | Palavra por palavra, do jeito que você falou |
+| Geral | Tira vícios de fala e repetições, arruma a pontuação |
+| E-mail | Texto formal, com saudação e despedida |
+| WhatsApp | Leve e direto, sem ponto final |
+| Lista | Cada ideia vira um tópico |
+| Código | Arquivos e funções entre crases |
+| Prompt | Instrução clara para mandar a uma IA |
+
+Sem o Ollama, os modos usam regras simples (tirar vícios, montar e-mail e lista). Com o [Ollama](https://ollama.com) e o modelo `qwen2.5:7b` instalados, uma IA no seu computador reescreve o texto, sem você mudar nada no app.
+
+### Atalhos
+
+| Atalho | Ação |
+|---|---|
+| `Ctrl + Alt + D` (ou `Ctrl + Win + Espaço`) | Começar ou parar o ditado |
+| `Esc` (gravando) | Descartar a gravação |
+| `Ctrl + Alt + P` | Abrir ou fechar a janela principal |
+| Botão direito na barrinha | Abrir a janela principal |
+
+---
+
+## Instalar
+
+### 1. Baixe o app
+
+Baixe o **[DictaFlow-Setup.exe](https://github.com/PimentelCode/DictaFlow/releases/latest/download/DictaFlow-Setup.exe)** e abra. Ele instala sozinho, sem perguntas.
+
+> O instalador ainda não é assinado. Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**.
+
+### 2. Instale o motor de transcrição (uma vez só)
+
+O motor local usa Python e ffmpeg. No PowerShell:
+
+```powershell
+winget install Python.Python.3.12 Gyan.FFmpeg
+```
+
+Feche e abra o PowerShell de novo, e instale o Whisper:
+
+```powershell
+pip install faster-whisper nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+```
+
+- **Sem placa NVIDIA?** Instale só `pip install faster-whisper`. Funciona na CPU, só fica mais lento (alguns segundos por frase).
+- No primeiro ditado o app baixa o modelo (cerca de 1,6 GB). Depois funciona sem internet.
+
+### 3. Dite
+
+Abra o DictaFlow, clique num campo de texto, aperte `Ctrl + Alt + D` e fale.
+
+### Prefere a nuvem?
+
+Em **Configurações**, troque o motor para **Gemini**, **OpenAI** ou **Groq** e cole sua chave de API. Assim você não precisa do Python, mas paga o uso ao provedor.
+
+---
+
+## Privacidade
+
+- Com o motor **Local**, o áudio e o texto nunca saem do seu computador.
+- Histórico, dicionário e chaves ficam só no seu PC (`localStorage` do app).
+- Com Gemini, OpenAI ou Groq, o áudio vai direto do seu PC para o provedor que você escolheu. Nada passa por servidores do DictaFlow, porque eles não existem.
+
+## Problemas comuns
+
+| O que acontece | O que fazer |
+|---|---|
+| "Motor local não abriu" | Confira se `python --version` e `ffmpeg -version` funcionam no PowerShell e se o `pip install` deu certo |
+| Primeiro ditado demora | É o download do modelo (~1,6 GB), só na primeira vez |
+| Ditado lento | Sem GPU NVIDIA o Whisper roda na CPU; um motor de nuvem é mais rápido |
+| Quero ver o erro | O log do motor fica em `%TEMP%\dictaflow-local.log` |
+
+---
+
+## Para desenvolvedores
+
+Requisitos: [Node.js](https://nodejs.org/) 20+ e, para o motor local, Python 3.10+ com ffmpeg no PATH.
+
 ```bash
 git clone https://github.com/PimentelCode/DictaFlow.git
 cd DictaFlow
-```
-
-### 2. Instalar dependências
-```bash
 npm install
+pip install -r local/requirements.txt
+
+npm run dev            # Vite (tela)
+npm run electron:dev   # em outro terminal: abre o app
+npm run test:unit      # testes
+npm run package        # gera dist-electron/DictaFlow-Setup.exe
 ```
 
-### 3. Rodar em desenvolvimento
-```bash
-# Inicie o servidor Vite para o React
-npm run dev
+### Como o código se organiza
 
-# (Em outro terminal) Inicie a janela do Electron
-npm run electron:dev
+```
+src/main.js            processo principal: janelas, atalhos, bandeja, colar no cursor
+src/ai.js              chama o motor (local ou nuvem) e aplica o modo
+src/cleanup.js         modos por regras, quando não há Ollama
+src/prompts.js         instruções dos modos para a IA
+src/components/Pill    a barrinha flutuante (gravar, onda, transcrever)
+src/components/Hub     a janela principal (Início, Dicionário, Modos, Configurações)
+local/servidor.py      servidor do Whisper local (faster-whisper, porta 8765)
+website/               o site do projeto (Vite + React)
 ```
 
-### 4. Gerar o instalador (.exe)
-Gera `dist-electron/DictaFlow Setup <versão>.exe`. Instala uma vez (sem perguntas) e depois abre em ~1 s:
-```bash
-npm run package
-```
-> Não use o alvo `portable`: ele descompacta ~260 MB na pasta Temp a cada abertura (~7 s de espera).
+Feito com Electron, React e Vite. A barrinha e a janela principal são o mesmo bundle: `index.html#pill` e `index.html#hub`.
 
-### 5. Testes
-```bash
-npm run test:unit
-```
+Contribuições são bem-vindas: abra uma issue contando a ideia ou o problema antes de mandar um pull request grande.
 
----
+## Licença
 
-## 🛠️ Tecnologias Utilizadas
-
-- **Framework Desktop**: [Electron](https://www.electronjs.org/)
-- **Frontend**: [React.js](https://react.dev/) + [Vite](https://vite.dev/)
-- **Estilização**: Vanilla CSS (Design personalizado com efeitos de glassmorphism e animações wave para áudio)
-- **Compilador**: [Electron Builder](https://www.electron.build/)
-
----
-
-## 🔒 Privacidade e Segurança
-Todas as suas chaves de API e o histórico de textos transcritos são salvos estritamente de maneira local no `localStorage` do seu computador. O aplicativo se conecta diretamente aos endpoints oficiais dos provedores escolhidos e não coleta ou envia nenhuma informação para servidores terceiros.
-
----
-Desenvolvido com carinho para melhorar a produtividade através de comandos de voz inteligentes. 🎙️✨
+[MIT](LICENSE). Use, modifique e distribua à vontade.
