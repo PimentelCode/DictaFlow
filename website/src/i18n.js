@@ -21,7 +21,7 @@ const translations = {
       download: 'Baixar para Windows',
       github: 'Ver o código',
       facts: ['Grátis', 'Roda no seu PC', 'Sem chave de API', 'Código aberto'],
-      note: 'Windows 10 e 11 · versão 2.0',
+      note: 'Windows 10 e 11 · se atualiza sozinho',
     },
     demo: {
       label: 'Demonstração do ditado',
@@ -106,7 +106,7 @@ const translations = {
     },
     install: {
       title: 'Instale em três passos.',
-      lede: 'Uns dez minutos, uma vez só. Depois é só apertar e falar.',
+      lede: 'Uns dez minutos, uma vez só. Depois é só apertar e falar: as versões novas chegam sozinhas.',
       steps: [
         { title: 'Baixe e abra o instalador', text: 'Ele instala sozinho, sem perguntas. Se o Windows avisar “O Windows protegeu o computador”, clique em Mais informações e depois em Executar assim mesmo: o instalador ainda não é assinado.' },
         { title: 'Instale o Python e o ffmpeg', text: 'No PowerShell. Depois, feche e abra o PowerShell de novo.', code: 'winget install Python.Python.3.12 Gyan.FFmpeg' },
@@ -151,7 +151,7 @@ const translations = {
       download: 'Download for Windows',
       github: 'View the code',
       facts: ['Free', 'Runs on your PC', 'No API key', 'Open source'],
-      note: 'Windows 10 and 11 · version 2.0',
+      note: 'Windows 10 and 11 · updates itself',
     },
     demo: {
       label: 'Dictation demo',
@@ -228,7 +228,7 @@ const translations = {
     },
     install: {
       title: 'Install in three steps.',
-      lede: 'About ten minutes, once. After that, just press and speak.',
+      lede: 'About ten minutes, once. After that, just press and speak: new versions arrive on their own.',
       steps: [
         { title: 'Download and open the installer', text: 'It installs on its own, no questions. If Windows says “Windows protected your PC”, click More info, then Run anyway: the installer isn’t signed yet.' },
         { title: 'Install Python and ffmpeg', text: 'In PowerShell. Then close PowerShell and open it again.', code: 'winget install Python.Python.3.12 Gyan.FFmpeg' },

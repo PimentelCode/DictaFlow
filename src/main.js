@@ -1,7 +1,8 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, clipboard, session, screen, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, clipboard, session, screen, Tray, Menu, Notification } = require('electron');
 const path = require('path');
 const { exec } = require('child_process');
 const fs = require('fs');
+const { autoUpdater } = require('electron-updater');
 const { callProvider, ensureLocalServer, stopLocalServer } = require('./ai');
 
 // ─── Constantes ──────────────────────────────────────────────
@@ -19,8 +20,10 @@ const HUB_BACKGROUND = '#f7f4ee';
 const HUB_INK = '#1a1a1a';
 const TITLEBAR_HEIGHT = 40;
 
-const ICON_PATH = path.join(__dirname, 'assets', 'logo_white.png');
+const ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 const PASTE_DELAY_MS = 90;
+// O app fica dias aberto na bandeja: conferir só na abertura deixaria muita gente para trás.
+const UPDATE_CHECK_MS = 4 * 60 * 60 * 1000;
 
 // ─── Pré-aquecimento de conexão ──────────────────────────────
 // O upload do áudio só acontece quando o usuário para de falar; se essa for
@@ -178,15 +181,46 @@ function toggleHub() {
   else showHub();
 }
 
+function setTrayMenu(updateVersion) {
+  const items = [{ label: 'Abrir DictaFlow', click: () => showHub() }];
+  if (updateVersion) items.push({ label: `Reiniciar e atualizar para ${updateVersion}`, click: installUpdate });
+  items.push({ type: 'separator' }, { label: 'Sair', click: () => app.quit() });
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
 function createTray() {
-  tray = new Tray(nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 }));
+  tray = new Tray(ICON_PATH); // o .ico traz o desenho próprio de 16 px
   tray.setToolTip('DictaFlow');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Abrir DictaFlow', click: () => showHub() },
-    { type: 'separator' },
-    { label: 'Sair', click: () => app.quit() }
-  ]));
+  setTrayMenu();
   tray.on('click', () => showHub());
+}
+
+// ─── Atualização automática ─────────────────────────────────
+// Confere as releases do GitHub, baixa em segundo plano e instala ao sair do app
+// (ou na hora, se a pessoa clicar no aviso ou no menu da bandeja).
+function installUpdate() {
+  quitting = true;
+  autoUpdater.quitAndInstall(true, true); // silencioso e reabre o app já atualizado
+}
+
+function setupAutoUpdate() {
+  if (!app.isPackaged) return; // em desenvolvimento não existe versão instalada para comparar
+  autoUpdater.on('update-downloaded', ({ version }) => {
+    setTrayMenu(version);
+    tray.setToolTip(`DictaFlow: versão ${version} pronta para instalar`);
+    const notice = new Notification({
+      title: `DictaFlow ${version} pronto`,
+      body: 'A atualização entra quando você fechar o app. Clique aqui para reiniciar agora.',
+      icon: ICON_PATH
+    });
+    notice.on('click', installUpdate);
+    notice.show();
+  });
+  // Sem internet ou GitHub fora do ar: só registra; tenta de novo no próximo ciclo.
+  autoUpdater.on('error', (err) => console.error('[atualização]', err.message));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, UPDATE_CHECK_MS);
 }
 
 // ─── App Ready ───────────────────────────────────────────────
@@ -204,9 +238,13 @@ app.whenReady().then(() => {
     return permission === 'media';
   });
 
+  // Avisos do Windows (atualização pronta) precisam do mesmo id do atalho criado pelo instalador.
+  if (process.platform === 'win32') app.setAppUserModelId('com.dictaflow.app');
+
   createPill();
   showHub();
   createTray();
+  setupAutoUpdate();
 
   // Primeiro ditado após abrir o app também começa com socket quente.
   prewarmConnections();

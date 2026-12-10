@@ -102,6 +102,12 @@ Abra o DictaFlow, clique num campo de texto, aperte `Ctrl + Alt + D` e fale.
 
 Em **Configurações**, troque o motor para **Gemini**, **OpenAI** ou **Groq** e cole sua chave de API. Assim você não precisa do Python, mas paga o uso ao provedor.
 
+### Atualizações
+
+O DictaFlow se atualiza sozinho. Ele confere se há versão nova ao abrir e a cada 4 horas, baixa em segundo plano e instala quando você fecha o app. Se quiser na hora, clique no aviso do Windows ou em **Reiniciar e atualizar** no ícone da bandeja.
+
+> Instalou a versão 2.0.0? Ela ainda não tinha esse recurso: baixe o instalador acima uma vez e, daí em diante, as atualizações chegam sozinhas.
+
 ---
 
 ## Privacidade
@@ -136,6 +142,17 @@ npm run electron:dev   # em outro terminal: abre o app
 npm run test:unit      # testes
 npm run package        # gera dist-electron/DictaFlow-Setup.exe
 ```
+
+### Lançar uma versão nova
+
+Com o [GitHub CLI](https://cli.github.com/) logado (`gh auth status`) e tudo commitado:
+
+```bash
+npm run release            # correção: 2.1.0 -> 2.1.1
+npm run release -- minor   # novidade: 2.1.0 -> 2.2.0
+```
+
+O comando roda os testes, sobe a versão, gera o instalador, envia ao GitHub e publica a release com o `latest.yml`. Os apps instalados encontram a versão nova sozinhos (ao abrir e a cada 4 horas).
 
 ### Como o código se organiza
 
