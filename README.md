@@ -104,7 +104,7 @@ Em **Configurações**, troque o motor para **Gemini**, **OpenAI** ou **Groq** e
 
 ### Atualizações
 
-O DictaFlow se atualiza sozinho. Ele confere se há versão nova ao abrir e a cada 4 horas, baixa em segundo plano e instala quando você fecha o app. Se quiser na hora, clique no aviso do Windows ou em **Reiniciar e atualizar** no ícone da bandeja.
+O DictaFlow se atualiza sozinho. Ele confere se há versão nova ao abrir e a cada 4 horas, baixa em segundo plano e instala assim que fica 1 minuto sem gravar: nunca no meio de um ditado. O app reabre em silêncio e o Windows avisa "DictaFlow atualizado". Se quiser na hora, clique em **Reiniciar e atualizar** no ícone da bandeja.
 
 > Instalou a versão 2.0.0? Ela ainda não tinha esse recurso: baixe o instalador acima uma vez e, daí em diante, as atualizações chegam sozinhas.
 

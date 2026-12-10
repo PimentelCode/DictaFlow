@@ -24,6 +24,9 @@ const ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 const PASTE_DELAY_MS = 90;
 // O app fica dias aberto na bandeja: conferir só na abertura deixaria muita gente para trás.
 const UPDATE_CHECK_MS = 4 * 60 * 60 * 1000;
+// Atualização baixada instala sozinha, mas nunca no meio de um ditado: espera 1 min sem gravar.
+const IDLE_BEFORE_INSTALL_MS = 60 * 1000;
+const IDLE_POLL_MS = 15 * 1000;
 
 // ─── Pré-aquecimento de conexão ──────────────────────────────
 // O upload do áudio só acontece quando o usuário para de falar; se essa for
@@ -67,6 +70,8 @@ let tray = null;
 let quitting = false;
 let tempVbsPath = '';
 let escapeRegistered = false;
+let recording = false;
+let lastRecordingAt = Date.now();
 
 // Abrir o app de novo (menu Iniciar, atalho) traz a janela principal.
 app.on('second-instance', () => showHub());
@@ -196,25 +201,27 @@ function createTray() {
 }
 
 // ─── Atualização automática ─────────────────────────────────
-// Confere as releases do GitHub, baixa em segundo plano e instala ao sair do app
-// (ou na hora, se a pessoa clicar no aviso ou no menu da bandeja).
+// Confere as releases do GitHub, baixa em segundo plano e instala sozinha assim que
+// o app fica parado (sem gravar). O instalador reabre o app com --updated.
 function installUpdate() {
   quitting = true;
   autoUpdater.quitAndInstall(true, true); // silencioso e reabre o app já atualizado
 }
 
+function installWhenIdle() {
+  const timer = setInterval(() => {
+    if (recording || Date.now() - lastRecordingAt < IDLE_BEFORE_INSTALL_MS) return;
+    clearInterval(timer);
+    installUpdate();
+  }, IDLE_POLL_MS);
+}
+
 function setupAutoUpdate() {
   if (!app.isPackaged) return; // em desenvolvimento não existe versão instalada para comparar
   autoUpdater.on('update-downloaded', ({ version }) => {
-    setTrayMenu(version);
-    tray.setToolTip(`DictaFlow: versão ${version} pronta para instalar`);
-    const notice = new Notification({
-      title: `DictaFlow ${version} pronto`,
-      body: 'A atualização entra quando você fechar o app. Clique aqui para reiniciar agora.',
-      icon: ICON_PATH
-    });
-    notice.on('click', installUpdate);
-    notice.show();
+    setTrayMenu(version); // quem quiser na hora, reinicia pela bandeja
+    tray.setToolTip(`DictaFlow: instalando a versão ${version}`);
+    installWhenIdle();
   });
   // Sem internet ou GitHub fora do ar: só registra; tenta de novo no próximo ciclo.
   autoUpdater.on('error', (err) => console.error('[atualização]', err.message));
@@ -242,8 +249,13 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('com.dictaflow.app');
 
   createPill();
-  showHub();
+  // Reaberto pelo instalador depois de atualizar: não joga a janela na frente de quem está trabalhando.
+  const justUpdated = process.argv.includes('--updated');
+  if (!justUpdated) showHub();
   createTray();
+  if (justUpdated) {
+    new Notification({ title: 'DictaFlow atualizado', body: `Versão ${app.getVersion()} instalada.`, icon: ICON_PATH }).show();
+  }
   setupAutoUpdate();
 
   // Primeiro ditado após abrir o app também começa com socket quente.
@@ -290,6 +302,8 @@ ipcMain.on('open-hub', (event, section) => showHub(section));
 /** Enquanto grava, Esc vira atalho global de cancelar (descarta sem gastar API)
  *  e as conexões dos provedores ficam pré-aquecidas para o upload do fim. */
 ipcMain.on('recording-state', (event, isRecording) => {
+  recording = isRecording;
+  lastRecordingAt = Date.now();
   if (isRecording) {
     if (!escapeRegistered) {
       escapeRegistered = globalShortcut.register('Escape', () => send(pillWindow, 'cancel-record'));
