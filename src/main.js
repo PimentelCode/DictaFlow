@@ -3,7 +3,7 @@ const path = require('path');
 const { exec } = require('child_process');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
-const { callProvider, ensureLocalServer, stopLocalServer } = require('./ai');
+const { callProvider, ensureLocalServer, stopLocalServer, onLocalState } = require('./ai');
 
 // ─── Constantes ──────────────────────────────────────────────
 // Janela da pílula: maior que a pílula para caber o aviso acima dela; a área
@@ -335,6 +335,8 @@ ipcMain.on('paste-text', (event, text) => {
 // ─── Chamada de API de IA ────────────────────────────────────
 // A lógica de chamada + fallback de modelo vive em src/ai.js (testável sem
 // Electron). Aqui o handler só despacha e define o envelope de resposta.
+onLocalState((state) => send(pillWindow, 'engine-state', state));
+
 ipcMain.on('warm-local', () => {
   ensureLocalServer().catch((err) => console.error('Motor local:', err.message));
 });

@@ -12,6 +12,11 @@ const SUCCESS_SHOW_MS = 900;
 const ERROR_SHOW_MS = 3800;
 const NOTICE_SHOW_MS = 1600;
 const WARN_REMAINING_MS = 20000;
+// Ditado esperando o motor local subir: dizer o porquê em vez de "Transcrevendo…" parado.
+const ENGINE_TIPS = {
+  baixando: 'Baixando o modelo de voz (só desta vez)…',
+  carregando: 'Ligando o motor local…'
+};
 
 function formatClock(ms) {
   const total = Math.floor(ms / 1000);
@@ -82,6 +87,7 @@ export default function Pill() {
   const [status, setStatus] = useState('Idle'); // Idle | Recording | Processing | Success | Error
   const [message, setMessage] = useState(null);
   const [hover, setHover] = useState(false);
+  const [engine, setEngine] = useState(null);
 
   const { isRecording: micActive, startedAtRef, analyserRef, startRecording, stopRecording, cancelRecording } = useAudioRecorder();
   const settings = useSettings();
@@ -104,6 +110,7 @@ export default function Pill() {
   useEffect(() => { vocabularyRef.current = parseVocabulary(settings.vocabularyText); }, [settings.vocabularyText]);
   // Carrega o Whisper local já ao escolher "Local": o 1º ditado não espera o modelo subir.
   useEffect(() => { if (settings.provider === 'local') window.api?.warmLocal(); }, [settings.provider]);
+  useEffect(() => window.api?.onEngineState(setEngine), []);
   // Esc só é atalho global enquanto o microfone está aberto (cobre o auto-stop por tempo).
   useEffect(() => { window.api?.setRecordingState(micActive); }, [micActive]);
   useEffect(() => () => clearTimeout(resetTimerRef.current), []);
@@ -203,10 +210,12 @@ export default function Pill() {
   const isRecording = status === 'Recording';
   const isProcessing = status === 'Processing';
   const isIdle = status === 'Idle';
+  const engineTip = isProcessing && ENGINE_TIPS[engine];
 
   let tip;
   if (isRecording) tip = <>Gravando <span className="clock" ref={clockRef}>00:00</span> · <kbd>Esc</kbd> descarta</>;
   else if (message) tip = message;
+  else if (engineTip) tip = engineTip;
   else if (isProcessing) tip = 'Transcrevendo…';
   else tip = <>Clique ou <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>D</kbd> para ditar · {modeLabel(settings.mode)}</>;
 
@@ -230,7 +239,7 @@ export default function Pill() {
 
   return (
     <div className={`stage state-${status.toLowerCase()}`} ref={stageRef}>
-      <div className={`tip ${hover || message ? 'show' : ''}`} role="status" aria-live="polite">{tip}</div>
+      <div className={`tip ${hover || message || engineTip ? 'show' : ''}`} role="status" aria-live="polite">{tip}</div>
       <div
         className={`pill ${hover || !isIdle ? 'open' : ''}`}
         role={isIdle ? 'button' : undefined}

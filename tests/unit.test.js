@@ -9,7 +9,7 @@
 
 const assert = require('assert');
 const { audioPrompt, textPrompt, maxOutputTokens, buildVocabularyLine, leaksPrompt } = require('../src/prompts');
-const { callProvider, MODELS } = require('../src/ai');
+const { callProvider, MODELS, onLocalState } = require('../src/ai');
 const { cleanup } = require('../src/cleanup');
 
 let passed = 0;
@@ -219,6 +219,22 @@ function fail(status, message) {
     assert.equal(res.text, 'Eu quero, um café.');
     const vocab = decodeURIComponent(transcribeHeaders['X-Vocab']);
     assert(vocab.includes('PimentelCode') && vocab.includes('Supabase'));
+  });
+
+  await test('provedor local: espera o modelo baixar sem abrir outro motor e avisa o estado', async () => {
+    const states = [];
+    onLocalState((s) => states.push(s));
+    let health = 0;
+    global.fetch = async (url) => {
+      if (url.endsWith('/health')) {
+        return ++health < 3 ? new Response(JSON.stringify({ estado: 'baixando' }), { status: 503 }) : okJson({ estado: 'pronto' });
+      }
+      if (url.endsWith('/transcribe')) return okText('oi');
+      throw new Error('ECONNREFUSED');
+    };
+    const res = await callProvider({ provider: 'local', apiKey: '', mode: 'literal', base64Audio: 'YQ==' });
+    assert.equal(res.text, 'oi');
+    assert.deepEqual(states, ['baixando', null]); // null: a pílula volta a "Transcrevendo…"
   });
 
   // ─── cleanup.js: modos por regras ────────────────────────────

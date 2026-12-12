@@ -27,7 +27,7 @@ const MODELS = require('./models.json');
 const ENDPOINTS = {
   // Motor local: Whisper em local/servidor.py; texto pelo Ollama (API compatível com OpenAI), se instalado.
   local: {
-    whisper: 'http://127.0.0.1:8765',
+    whisper: `http://127.0.0.1:${process.env.DICTAFLOW_PORT || 8765}`, // mesma variável que local/servidor.py lê
     text: 'http://127.0.0.1:11434/v1/chat/completions'
   },
   gemini: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -182,21 +182,32 @@ async function transcribeAndRefine({ whisperModels, textModels, endpoints, apiKe
 const LOCAL_BOOT_MS = 120000; // 1ª carga do modelo na GPU leva ~10 s; folga para PC lento
 let localProc = null;
 let localStarting = null;
+let reportLocalState = () => {};
 
-async function localUp() {
+/** Recebe 'baixando' / 'carregando' enquanto o ditado espera o motor, e null quando a espera acaba. */
+function onLocalState(listener) {
+  reportLocalState = listener;
+}
+
+/** 'pronto', 'baixando' ou 'carregando' (motor no ar, modelo subindo); null se nada responde na porta. */
+async function localState() {
   try {
-    return (await fetch(`${ENDPOINTS.local.whisper}/health`)).ok;
+    const res = await fetch(`${ENDPOINTS.local.whisper}/health`);
+    if (res.ok) return 'pronto';
+    return (await res.json().catch(() => ({}))).estado || 'carregando';
   } catch {
-    return false;
+    return null;
   }
 }
 
 /** Sobe local/servidor.py se não estiver no ar e espera o modelo carregar. Chamadas simultâneas esperam a mesma subida. */
 function ensureLocalServer() {
   localStarting ??= (async () => {
-    if (await localUp()) return;
+    let state = await localState();
+    if (state === 'pronto') return;
     let spawnError = null;
-    if (!localProc || localProc.exitCode !== null) {
+    // Motor que já responde (ainda baixando ou carregando) não ganha um segundo: ele brigaria pela porta.
+    if (state === null && (!localProc || localProc.exitCode !== null)) {
       // Empacotado, o script vai em resources/local (extraResources); em dev, na raiz do projeto.
       const base = __dirname.includes('app.asar') ? process.resourcesPath : path.join(__dirname, '..');
       const logFd = fs.openSync(path.join(os.tmpdir(), 'dictaflow-local.log'), 'a');
@@ -207,15 +218,23 @@ function ensureLocalServer() {
       });
       localProc.on('error', (err) => { spawnError = err; });
     }
-    for (const deadline = Date.now() + LOCAL_BOOT_MS; Date.now() < deadline;) {
-      if (await localUp()) return;
-      if (spawnError || localProc.exitCode !== null) {
+    let shown = null;
+    for (let deadline = Date.now() + LOCAL_BOOT_MS; Date.now() < deadline;) {
+      state = await localState();
+      if (state === 'pronto') return;
+      if ((state || 'carregando') !== shown) reportLocalState(shown = state || 'carregando');
+      // Modelo sumido do PC = 1,5 GB pela internet: pode passar de 2 min, então o prazo só corre depois do download.
+      if (state === 'baixando') deadline = Date.now() + LOCAL_BOOT_MS;
+      if (state === null && (spawnError || !localProc || localProc.exitCode !== null)) {
         throw new Error('Motor local não abriu. Instale Python e ffmpeg e rode: pip install faster-whisper (passo a passo no README; log em %TEMP%\\dictaflow-local.log)');
       }
       await new Promise((r) => setTimeout(r, 500));
     }
     throw new Error('Motor local ainda carregando. Tente de novo em instantes.');
-  })().finally(() => { localStarting = null; });
+  })().finally(() => {
+    localStarting = null;
+    reportLocalState(null);
+  });
   return localStarting;
 }
 
@@ -271,4 +290,4 @@ async function callProvider({ provider, apiKey, mode, base64Audio, audioType, vo
   }
 }
 
-module.exports = { callProvider, ensureLocalServer, stopLocalServer, MODELS, TEMPERATURE };
+module.exports = { callProvider, ensureLocalServer, stopLocalServer, onLocalState, MODELS, TEMPERATURE };

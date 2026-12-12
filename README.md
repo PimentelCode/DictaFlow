@@ -92,7 +92,7 @@ pip install faster-whisper nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 ```
 
 - **Sem placa NVIDIA?** Instale só `pip install faster-whisper`. Funciona na CPU, só fica mais lento (alguns segundos por frase).
-- No primeiro ditado o app baixa o modelo (cerca de 1,6 GB). Depois funciona sem internet.
+- Na primeira vez o app baixa o modelo (cerca de 1,6 GB) e a pílula mostra "Baixando o modelo de voz". Depois funciona sem internet. Se o modelo sumir do PC (limpeza de disco apagou `%USERPROFILE%\.cache\huggingface`), ele baixa de novo sozinho.
 
 ### 3. Dite
 
@@ -121,7 +121,7 @@ O DictaFlow se atualiza sozinho. Ele confere se há versão nova ao abrir e a ca
 | O que acontece | O que fazer |
 |---|---|
 | "Motor local não abriu" | Confira se `python --version` e `ffmpeg -version` funcionam no PowerShell e se o `pip install` deu certo |
-| Primeiro ditado demora | É o download do modelo (~1,6 GB), só na primeira vez |
+| Primeiro ditado demora | Download do modelo (~1,6 GB, a pílula avisa) ou motor ligando (alguns segundos depois de abrir o app). O log em `%TEMP%\dictaflow-local.log` mostra a hora de cada etapa |
 | Ditado lento | Sem GPU NVIDIA o Whisper roda na CPU; um motor de nuvem é mais rápido |
 | Quero ver o erro | O log do motor fica em `%TEMP%\dictaflow-local.log` |
 

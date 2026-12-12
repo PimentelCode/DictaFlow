@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   onToggleRecord: (callback) => on('toggle-record', callback),
   onCancelRecord: (callback) => on('cancel-record', callback),
   onNavigate: (callback) => on('navigate', callback),
+  onEngineState: (callback) => on('engine-state', callback),
 
   // Ações
   pasteText: (text) => ipcRenderer.send('paste-text', text),
