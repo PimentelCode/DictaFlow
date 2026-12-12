@@ -1,6 +1,6 @@
 {
   "name": "dictaflow",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Ditado por voz grátis e de código aberto para Windows, com Whisper rodando no seu computador",
   "author": "PimentelCode",
   "license": "MIT",
